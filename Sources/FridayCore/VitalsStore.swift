@@ -74,6 +74,9 @@ public final class VitalsStore: ObservableObject {
     /// Whether macOS lets Friday move other apps' windows.
     @Published public private(set) var accessibilityTrusted = false
 
+    /// Needed only so the switcher can show window titles rather than app names.
+    @Published public private(set) var screenRecordingTrusted = false
+
     public private(set) var cpuHistory = History(capacity: 60)
     public private(set) var temperatureHistory = History(capacity: 60)
     public private(set) var memoryHistory = History(capacity: 60)
@@ -106,6 +109,7 @@ public final class VitalsStore: ObservableObject {
         _ = cpuSampler.sample()
         _ = networkSampler.sample()
         accessibilityTrusted = Accessibility.isTrusted
+        screenRecordingTrusted = ScreenRecording.isTrusted
         refresh()
         scheduler.start()
     }
@@ -149,6 +153,18 @@ public final class VitalsStore: ObservableObject {
 
     public func openAccessibilitySettings() {
         Accessibility.openSettings()
+    }
+
+    public func requestScreenRecording() {
+        ScreenRecording.request()
+        Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 2_000_000_000)
+            self?.screenRecordingTrusted = ScreenRecording.isTrusted
+        }
+    }
+
+    public func openScreenRecordingSettings() {
+        ScreenRecording.openSettings()
     }
 
     // MARK: Fan control
@@ -210,6 +226,7 @@ public final class VitalsStore: ObservableObject {
             next.disk = diskSampler.sample()
             refreshFanStatus()
             accessibilityTrusted = Accessibility.isTrusted
+            screenRecordingTrusted = ScreenRecording.isTrusted
         }
         slowTickCounter = (slowTickCounter + 1) % Self.slowTickInterval
 

@@ -14,8 +14,34 @@ struct WindowsSection: View {
 
             if store.accessibilityTrusted {
                 shortcuts
+                switcherNote
             } else {
                 permissionPrompt
+            }
+        }
+    }
+
+    /// ⌥Tab works either way, but titles need Screen Recording.
+    @ViewBuilder
+    private var switcherNote: some View {
+        Divider().padding(.vertical, 1)
+        StatRow(label: "Window switcher", value: "⌥⇥")
+        if !store.screenRecordingTrusted {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Shows app names only. macOS withholds window titles without Screen Recording permission.")
+                    .font(.system(size: 10))
+                    .foregroundStyle(.orange)
+                    .fixedSize(horizontal: false, vertical: true)
+                HStack(spacing: 10) {
+                    Button("Grant") { store.requestScreenRecording() }
+                        .buttonStyle(.plain)
+                        .font(.system(size: 10, weight: .medium))
+                        .foregroundStyle(Color.accentColor)
+                    Button("Open Settings") { store.openScreenRecordingSettings() }
+                        .buttonStyle(.plain)
+                        .font(.system(size: 10))
+                        .foregroundStyle(.secondary)
+                }
             }
         }
     }

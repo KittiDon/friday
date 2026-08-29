@@ -27,3 +27,26 @@ public enum Accessibility {
         NSWorkspace.shared.open(url)
     }
 }
+
+/// The Screen Recording permission gate.
+///
+/// Friday captures nothing on its own — `screencapture` handles that under its
+/// own permission. This matters for one thing only: since macOS 10.15 the
+/// window server withholds *window titles* from apps without it, so the
+/// switcher can list apps but not their windows until it is granted.
+public enum ScreenRecording {
+    public static var isTrusted: Bool {
+        CGPreflightScreenCaptureAccess()
+    }
+
+    @discardableResult
+    public static func request() -> Bool {
+        CGRequestScreenCaptureAccess()
+    }
+
+    public static func openSettings() {
+        let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture")
+        guard let url else { return }
+        NSWorkspace.shared.open(url)
+    }
+}

@@ -1,6 +1,7 @@
 import AppKit
 import SwiftUI
 import Combine
+import Carbon.HIToolbox
 import FridayCore
 
 @MainActor
@@ -17,6 +18,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let snippets = SnippetEngine()
     private let capture = ScreenCapture()
     private let mixer = AudioMixer()
+    private let switcherController = SwitcherController()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         let store = VitalsStore()
@@ -40,6 +42,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         registerWindowShortcuts()
         // Silently a no-op without Accessibility; the panel explains why.
         snippets.start()
+        registerSwitcherShortcut()
         updateReadout()
         FileHandle.standardError.write(Data("Friday: ready\n".utf8))
     }
@@ -47,6 +50,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationWillTerminate(_ notification: Notification) {
         mixer.unmuteAll()
         snippets.stop()
+        switcherController.dismiss()
         if let monitor = outsideClickMonitor { NSEvent.removeMonitor(monitor) }
     }
 
@@ -67,6 +71,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if !taken.isEmpty {
             let message = "Friday: shortcuts already in use elsewhere: \(taken.joined(separator: " "))\n"
             FileHandle.standardError.write(Data(message.utf8))
+        }
+    }
+
+    /// Option-Tab, because macOS reserves Command-Tab and will not hand it over.
+    private func registerSwitcherShortcut() {
+        let shortcut = Shortcut(
+            keyCode: UInt32(kVK_Tab),
+            modifiers: UInt32(optionKey),
+            display: "⌥⇥"
+        )
+        let claimed = HotKeyManager.shared.register(shortcut) { [weak self] in
+            self?.switcherController.advance()
+        }
+        if !claimed {
+            FileHandle.standardError.write(Data("Friday: ⌥Tab is already taken\n".utf8))
         }
     }
 
