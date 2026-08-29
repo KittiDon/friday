@@ -1,0 +1,230 @@
+import Foundation
+import Darwin
+import SMCKit
+
+// Friday's fan helper.
+//
+// Writing SMC keys requires root, so this runs as a LaunchDaemon while the main
+// app stays unprivileged. It is deliberately small and does exactly one thing:
+// set a fan's minimum RPM, within the range the hardware reports, on behalf of
+// a single connected client.
+//
+// Safety rules, in order of importance:
+//   1. Only `F0Mn` is ever written. Manual override (`FS!`) is never touched.
+//   2. Requested values are clamped to the SMC's own min/max.
+//   3. The floor is released the moment the client disconnects, times out,
+//      or the helper is asked to stop. A crashed Friday cannot leave the fan
+//      pinned.
+//   4. Commands are a fixed vocabulary. Nothing here executes arbitrary input.
+
+let socketPath = "/var/run/com.kirtan.friday.fan.sock"
+let statePath = "/var/db/com.kirtan.friday.fan-stock"
+let clientTimeoutSeconds: time_t = 120
+
+func log(_ message: String) {
+    FileHandle.standardError.write(Data("friday-fan: \(message)\n".utf8))
+}
+
+guard geteuid() == 0 else {
+    log("must run as root")
+    exit(1)
+}
+
+// MARK: - Stock value persistence
+//
+// F0Mn survives until the machine reboots, so after an unclean exit the current
+// value may be one Friday set rather than the factory default. The real stock
+// value is recorded on first run of each boot and reused for the rest of it.
+
+func bootTimeStamp() -> String {
+    var boot = timeval()
+    var size = MemoryLayout<timeval>.size
+    var mib: [Int32] = [CTL_KERN, KERN_BOOTTIME]
+    guard sysctl(&mib, 2, &boot, &size, nil, 0) == 0 else { return "unknown" }
+    return "\(boot.tv_sec)"
+}
+
+func loadRecordedStock() -> Double? {
+    guard let text = try? String(contentsOfFile: statePath, encoding: .utf8) else { return nil }
+    let parts = text.trimmingCharacters(in: .whitespacesAndNewlines).split(separator: " ")
+    guard parts.count == 2, parts[0] == bootTimeStamp(), let value = Double(parts[1]) else {
+        return nil
+    }
+    return value
+}
+
+func recordStock(_ value: Double) {
+    try? "\(bootTimeStamp()) \(value)".write(toFile: statePath, atomically: true, encoding: .utf8)
+}
+
+// MARK: - Hardware
+
+let smc = SMCConnection()
+do {
+    try smc.open()
+} catch {
+    log("cannot open SMC: \(error)")
+    exit(1)
+}
+
+guard let fan = SMCFanController(connection: smc, index: 0, stockMinimum: loadRecordedStock()) else {
+    log("no controllable fan found")
+    exit(1)
+}
+recordStock(fan.stockMinimum)
+log("ready — fan floor \(Int(fan.stockMinimum)) RPM, ceiling \(Int(fan.maximum)) RPM")
+
+func releaseFloor(_ reason: String) {
+    guard let status = fan.status(), status.isModified else { return }
+    do {
+        try fan.restoreStock()
+        log("floor released (\(reason))")
+    } catch {
+        log("FAILED to release floor: \(error)")
+    }
+}
+
+// MARK: - Shutdown
+
+func shutdown(_ reason: String) -> Never {
+    releaseFloor(reason)
+    unlink(socketPath)
+    smc.close()
+    exit(0)
+}
+
+for signalNumber in [SIGTERM, SIGINT, SIGHUP] {
+    signal(signalNumber, SIG_IGN)
+    let source = DispatchSource.makeSignalSource(signal: signalNumber, queue: .global())
+    source.setEventHandler { shutdown("signal \(signalNumber)") }
+    source.resume()
+    // Held for the process lifetime.
+    _ = Unmanaged.passRetained(source as AnyObject)
+}
+
+// MARK: - Socket
+
+unlink(socketPath)
+
+let listener = socket(AF_UNIX, SOCK_STREAM, 0)
+guard listener >= 0 else {
+    log("socket() failed")
+    exit(1)
+}
+
+var address = sockaddr_un()
+address.sun_family = sa_family_t(AF_UNIX)
+// Read the capacity before sun_path is exclusively borrowed below.
+let pathCapacity = MemoryLayout.size(ofValue: address.sun_path)
+withUnsafeMutablePointer(to: &address.sun_path) { pointer in
+    pointer.withMemoryRebound(to: CChar.self, capacity: pathCapacity) { path in
+        _ = strlcpy(path, socketPath, pathCapacity)
+    }
+}
+
+let bound = withUnsafePointer(to: &address) { pointer in
+    pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) { generic in
+        bind(listener, generic, socklen_t(MemoryLayout<sockaddr_un>.size))
+    }
+}
+guard bound == 0 else {
+    log("bind() failed: \(String(cString: strerror(errno)))")
+    exit(1)
+}
+
+// Root owns it; the admin group may talk to it. Not world-writable.
+chmod(socketPath, 0o660)
+var adminGroup = Darwin.group()
+var groupBuffer = [CChar](repeating: 0, count: 4096)
+var groupResult: UnsafeMutablePointer<Darwin.group>?
+if getgrnam_r("admin", &adminGroup, &groupBuffer, groupBuffer.count, &groupResult) == 0,
+   groupResult != nil {
+    chown(socketPath, 0, adminGroup.gr_gid)
+}
+
+guard listen(listener, 1) == 0 else {
+    log("listen() failed")
+    exit(1)
+}
+
+// MARK: - Command loop
+
+/// The complete command vocabulary. Anything else is rejected.
+func handle(_ line: String) -> String {
+    let parts = line.split(separator: " ", maxSplits: 1).map(String.init)
+    guard let command = parts.first?.uppercased() else { return "ERR empty" }
+
+    switch command {
+    case "PING":
+        return "OK pong"
+
+    case "STATUS":
+        guard let status = fan.status() else { return "ERR no status" }
+        return String(
+            format: "OK actual=%.0f floor=%.0f stock=%.0f max=%.0f modified=%@",
+            status.actualRPM, status.currentFloor, status.stockMinimum,
+            status.maximum, status.isModified ? "1" : "0"
+        )
+
+    case "FLOOR":
+        guard parts.count == 2, let requested = Double(parts[1]), requested.isFinite else {
+            return "ERR usage: FLOOR <rpm>"
+        }
+        do {
+            let applied = try fan.setFloor(requested)
+            log("floor set to \(Int(applied)) RPM (requested \(Int(requested)))")
+            return String(format: "OK floor=%.0f", applied)
+        } catch {
+            return "ERR \(error)"
+        }
+
+    case "RESET":
+        do {
+            try fan.restoreStock()
+            log("floor reset to stock")
+            return String(format: "OK floor=%.0f", fan.stockMinimum)
+        } catch {
+            return "ERR \(error)"
+        }
+
+    default:
+        return "ERR unknown command"
+    }
+}
+
+log("listening on \(socketPath)")
+
+while true {
+    let client = accept(listener, nil, nil)
+    if client < 0 { continue }
+
+    // A client that stops talking must not hold the fan floor indefinitely.
+    var timeout = timeval(tv_sec: clientTimeoutSeconds, tv_usec: 0)
+    setsockopt(client, SOL_SOCKET, SO_RCVTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
+
+    var buffer = [UInt8](repeating: 0, count: 512)
+    var pending = ""
+
+    readLoop: while true {
+        let count = read(client, &buffer, buffer.count)
+        guard count > 0 else { break readLoop }
+
+        pending += String(decoding: buffer[0..<count], as: UTF8.self)
+        while let newline = pending.firstIndex(of: "\n") {
+            let line = String(pending[pending.startIndex..<newline])
+                .trimmingCharacters(in: .whitespaces)
+            pending = String(pending[pending.index(after: newline)...])
+
+            guard !line.isEmpty else { continue }
+            var response = handle(line) + "\n"
+            let written = response.withUTF8 { bytes in
+                write(client, bytes.baseAddress, bytes.count)
+            }
+            if written <= 0 { break readLoop }
+        }
+    }
+
+    close(client)
+    // The floor belongs to the client that asked for it.
+    releaseFloor("client disconnected")
+}

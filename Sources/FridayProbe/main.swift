@@ -1,0 +1,283 @@
+import Foundation
+import SMCKit
+import FridayMetrics
+import FridayCore
+import CoreAudio
+
+// A command line harness for everything Friday reads from the hardware.
+// It exists so each sampler can be checked against the system's own tools
+// without launching the GUI.
+
+// `--temp` is a deliberately cheap path: it reads three known keys instead of
+// enumerating all 600-odd, so build scripts can poll it without adding load to
+// a machine that is already too warm.
+// `--audio` is a feasibility spike for per-app volume. The Core Audio
+// process-tap API is macOS 14.2+ and present in this SDK, but it is essentially
+// untested on Intel hardware running Sequoia via OpenCore, so this answers
+// "does it bind at all" before any mixer UI gets built on top of it.
+if CommandLine.arguments.contains("--audio") {
+    func systemProperty(_ selector: AudioObjectPropertySelector) -> AudioObjectPropertyAddress {
+        AudioObjectPropertyAddress(
+            mSelector: selector,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain
+        )
+    }
+
+    func stringProperty(_ object: AudioObjectID, _ selector: AudioObjectPropertySelector) -> String? {
+        var address = systemProperty(selector)
+        var size = UInt32(MemoryLayout<CFString?>.size)
+        var value: CFString?
+        let status = withUnsafeMutablePointer(to: &value) { pointer in
+            AudioObjectGetPropertyData(object, &address, 0, nil, &size, pointer)
+        }
+        guard status == noErr, let value else { return nil }
+        return value as String
+    }
+
+    var address = systemProperty(kAudioHardwarePropertyProcessObjectList)
+    var size: UInt32 = 0
+    let sizeStatus = AudioObjectGetPropertyDataSize(
+        AudioObjectID(kAudioObjectSystemObject), &address, 0, nil, &size
+    )
+    guard sizeStatus == noErr else {
+        print("process list unavailable (OSStatus \(sizeStatus))")
+        exit(1)
+    }
+
+    let count = Int(size) / MemoryLayout<AudioObjectID>.size
+    var processes = [AudioObjectID](repeating: 0, count: count)
+    let listStatus = AudioObjectGetPropertyData(
+        AudioObjectID(kAudioObjectSystemObject), &address, 0, nil, &size, &processes
+    )
+    guard listStatus == noErr else {
+        print("process list read failed (OSStatus \(listStatus))")
+        exit(1)
+    }
+
+    print("audio processes: \(count)")
+    var named: [(AudioObjectID, String)] = []
+    for object in processes {
+        let bundle = stringProperty(object, kAudioProcessPropertyBundleID) ?? "(unknown)"
+        named.append((object, bundle))
+        print("  \(object)  \(bundle)")
+    }
+
+    guard let target = named.first(where: { $0.1 != "(unknown)" }) else {
+        print("\nno identifiable process to tap")
+        exit(1)
+    }
+
+    print("\nattempting a tap on \(target.1)...")
+    // The package targets macOS 14, but process taps arrived in 14.2.
+    if #available(macOS 14.2, *) {
+        let description = CATapDescription(stereoMixdownOfProcesses: [target.0])
+        var tapID = AudioObjectID(kAudioObjectUnknown)
+        let tapStatus = AudioHardwareCreateProcessTap(description, &tapID)
+
+        if tapStatus == noErr, tapID != kAudioObjectUnknown {
+            print("\u{001B}[32mTAP CREATED\u{001B}[0m (id \(tapID)) — per-app audio is viable here")
+            AudioHardwareDestroyProcessTap(tapID)
+            print("tap destroyed cleanly")
+        } else {
+            let code = String(format: "%d (\'%@\')", tapStatus, fourCC(tapStatus))
+            print("\u{001B}[31mTAP FAILED\u{001B}[0m — OSStatus \(code)")
+            print("note: a CLI has no bundle, so this may be TCC rather than hardware")
+        }
+    } else {
+        print("process taps need macOS 14.2 or newer")
+    }
+    exit(0)
+}
+
+func fourCC(_ value: OSStatus) -> String {
+    let raw = UInt32(bitPattern: value)
+    let bytes = [UInt8(truncatingIfNeeded: raw >> 24), UInt8(truncatingIfNeeded: raw >> 16),
+                 UInt8(truncatingIfNeeded: raw >> 8), UInt8(truncatingIfNeeded: raw)]
+    return bytes.allSatisfy { $0 >= 32 && $0 < 127 }
+        ? String(decoding: bytes, as: UTF8.self) : "\(value)"
+}
+
+// `--disk` runs the cleaner's scan without the GUI, so its numbers can be
+// checked against `du` directly.
+if CommandLine.arguments.contains("--disk") {
+    let formatter = ByteCountFormatter()
+    formatter.countStyle = .file
+
+    print("Scanning...\n")
+    var grand: UInt64 = 0
+    for category in Cleaner.performScan() {
+        let preselected = category.items.filter(\.isSelected)
+        grand += category.totalSize
+        print("\u{001B}[1m\(category.title)\u{001B}[0m — \(formatter.string(fromByteCount: Int64(category.totalSize)))")
+        print("  \(category.items.count) items, \(preselected.count) selected by default")
+        for item in category.items.prefix(5) {
+            let mark = item.isSelected ? "x" : " "
+            print("  [\(mark)] \(formatter.string(fromByteCount: Int64(item.size)))\t\(item.name)")
+        }
+        if category.items.count > 5 { print("      ... \(category.items.count - 5) more") }
+        print("")
+    }
+    print("Total reclaimable: \(formatter.string(fromByteCount: Int64(grand)))")
+    exit(0)
+}
+
+if CommandLine.arguments.contains("--temp") {
+    let smc = SMCConnection()
+    guard (try? smc.open()) != nil else {
+        print("0 0")
+        exit(1)
+    }
+    let reader = SMCSensorReader(connection: smc)
+    let temperature = reader.cpuTemperature() ?? 0
+    let rpm = reader.fan(at: 0)?.actualRPM ?? 0
+    print(String(format: "%.1f %.0f", temperature, rpm))
+    smc.close()
+    exit(0)
+}
+
+func heading(_ title: String) {
+    print("\n\u{001B}[1m── \(title) ─────────────────────────────\u{001B}[0m")
+}
+
+func bytes(_ value: UInt64) -> String {
+    let units = ["B", "KB", "MB", "GB", "TB"]
+    var size = Double(value)
+    var unit = 0
+    while size >= 1024, unit < units.count - 1 { size /= 1024; unit += 1 }
+    return String(format: "%.2f %@", size, units[unit])
+}
+
+// MARK: - SMC
+
+heading("SMC")
+
+let smc = SMCConnection()
+do {
+    try smc.open()
+    let count = try smc.keyCount()
+    print("connection      opened")
+    print("keys advertised \(count)")
+
+    let reader = SMCSensorReader(connection: smc)
+    let discovered = try reader.discoverSensors()
+    print("live temp keys  \(discovered.count)")
+
+    heading("Temperatures")
+    let temperatures = reader.temperatures().sorted { $0.value > $1.value }
+    if temperatures.isEmpty {
+        print("none reporting a plausible value")
+    }
+    for reading in temperatures {
+        let key = reading.key.description.padding(toLength: 6, withPad: " ", startingAt: 0)
+        let label = reading.label.padding(toLength: 24, withPad: " ", startingAt: 0)
+        print(String(format: "%@ %@ %6.1f %@", key, label, reading.value, reading.unit.rawValue))
+    }
+    if let cpu = reader.cpuTemperature() {
+        print(String(format: "\nCPU (chosen)   %.1f °C", cpu))
+    }
+
+    heading("Fans")
+    let fans = reader.fans()
+    print("fan count      \(reader.fanCount())")
+    for fan in fans {
+        print(String(format: "fan %d          %.0f RPM  (min %.0f, max %.0f, target %@)  load %.0f%%",
+                     fan.index, fan.actualRPM, fan.minimumRPM, fan.maximumRPM,
+                     fan.targetRPM.map { String(format: "%.0f", $0) } ?? "n/a",
+                     fan.loadFraction * 100))
+    }
+    if fans.isEmpty { print("no fans reported") }
+
+    if let power = reader.systemPower() {
+        print(String(format: "\nsystem power   %.2f W", power))
+    }
+} catch {
+    print("SMC unavailable: \(error)")
+}
+
+// MARK: - CPU
+
+heading("CPU")
+
+let cpu = CPUSampler()
+_ = cpu.sample()               // establish the baseline
+Thread.sleep(forTimeInterval: 1.0)
+if let sample = cpu.sample() {
+    print(String(format: "total          %.1f%% busy  (user %.1f%%, system %.1f%%, idle %.1f%%)",
+                 sample.total.busy * 100, sample.total.user * 100,
+                 sample.total.system * 100, sample.total.idle * 100))
+    for (index, core) in sample.cores.enumerated() {
+        print(String(format: "core %d         %.1f%%", index, core.busy * 100))
+    }
+} else {
+    print("no sample")
+}
+
+// MARK: - Memory
+
+heading("Memory")
+
+if let memory = MemorySampler().sample() {
+    print("total          \(bytes(memory.total))")
+    print("used           \(bytes(memory.used))  (\(Int(memory.usedFraction * 100))%)")
+    print("  active       \(bytes(memory.active))")
+    print("  wired        \(bytes(memory.wired))")
+    print("  compressed   \(bytes(memory.compressed))")
+    print("free           \(bytes(memory.free))")
+    print("swap           \(bytes(memory.swapUsed)) of \(bytes(memory.swapTotal))")
+    print("pressure       \(memory.pressure.label)")
+} else {
+    print("no sample")
+}
+
+// MARK: - Battery
+
+heading("Battery")
+
+if let battery = BatterySampler().sample() {
+    print(String(format: "charge         %.0f%%", battery.charge * 100))
+    print("state          \(battery.isPluggedIn ? (battery.isCharging ? "charging" : "plugged in") : "on battery")")
+    print(String(format: "health         %.1f%%  (%d of %d mAh) — %@",
+                 battery.health * 100, battery.currentMaxCapacity,
+                 battery.designCapacity, battery.healthVerdict))
+    print("cycles         \(battery.cycleCount)")
+    if let temperature = battery.temperature { print(String(format: "temperature    %.1f °C", temperature)) }
+    if let volts = battery.voltage { print(String(format: "voltage        %.2f V", volts)) }
+    if let amps = battery.amperage { print(String(format: "current        %.2f A", amps)) }
+    if let watts = battery.watts { print(String(format: "power          %.2f W", watts)) }
+    if let remaining = battery.timeRemaining {
+        print(String(format: "remaining      %d:%02d", Int(remaining) / 3600, (Int(remaining) % 3600) / 60))
+    }
+} else {
+    print("no battery data")
+}
+
+// MARK: - Disk
+
+heading("Disk")
+
+if let disk = DiskSampler().sample() {
+    print("total          \(bytes(disk.total))")
+    print("available      \(bytes(disk.available))\(disk.isLow ? "   ⚠ low" : "")")
+    print("used           \(bytes(disk.used))  (\(Int(disk.usedFraction * 100))%)")
+} else {
+    print("no sample")
+}
+
+// MARK: - Network
+
+heading("Network")
+
+let network = NetworkSampler()
+_ = network.sample()
+Thread.sleep(forTimeInterval: 1.0)
+if let sample = network.sample() {
+    print("down           \(bytes(UInt64(sample.downloadBytesPerSecond)))/s")
+    print("up             \(bytes(UInt64(sample.uploadBytesPerSecond)))/s")
+    print("session total  ↓ \(bytes(sample.totalReceived))  ↑ \(bytes(sample.totalSent))")
+} else {
+    print("no sample")
+}
+
+smc.close()
+print("")

@@ -1,0 +1,157 @@
+import Foundation
+import Darwin
+
+public struct FanControlStatus: Sendable, Equatable {
+    public let actualRPM: Double
+    public let currentFloor: Double
+    public let stockMinimum: Double
+    public let maximum: Double
+    public let isModified: Bool
+}
+
+/// Talks to the privileged fan helper over its Unix socket.
+///
+/// The connection is held open for as long as a raised floor is wanted, because
+/// the helper treats a disconnect as "release the floor". That is the safety
+/// model, not an accident: if Friday crashes, the fan goes back to its stock
+/// curve without anyone having to clean up.
+public final class FanClient: @unchecked Sendable {
+    public static let socketPath = "/var/run/com.kirtan.friday.fan.sock"
+
+    private var descriptor: Int32 = -1
+    private let lock = NSLock()
+
+    public init() {}
+
+    deinit { disconnect() }
+
+    /// Whether the helper is installed and listening at all.
+    public static var isHelperInstalled: Bool {
+        FileManager.default.fileExists(atPath: socketPath)
+    }
+
+    public var isConnected: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return descriptor >= 0
+    }
+
+    @discardableResult
+    public func connect() -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return connectLocked()
+    }
+
+    private func connectLocked() -> Bool {
+        if descriptor >= 0 { return true }
+        guard FileManager.default.fileExists(atPath: Self.socketPath) else { return false }
+
+        let handle = socket(AF_UNIX, SOCK_STREAM, 0)
+        guard handle >= 0 else { return false }
+
+        var address = sockaddr_un()
+        address.sun_family = sa_family_t(AF_UNIX)
+        // Read the capacity before sun_path is exclusively borrowed below.
+        let pathCapacity = MemoryLayout.size(ofValue: address.sun_path)
+        withUnsafeMutablePointer(to: &address.sun_path) { pointer in
+            pointer.withMemoryRebound(
+                to: CChar.self,
+                capacity: pathCapacity
+            ) { path in
+                _ = strlcpy(path, Self.socketPath, pathCapacity)
+            }
+        }
+
+        let result = withUnsafePointer(to: &address) { pointer in
+            pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) { generic in
+                Darwin.connect(handle, generic, socklen_t(MemoryLayout<sockaddr_un>.size))
+            }
+        }
+        guard result == 0 else {
+            close(handle)
+            return false
+        }
+
+        // Never let a wedged helper hang the UI thread.
+        var timeout = timeval(tv_sec: 3, tv_usec: 0)
+        setsockopt(handle, SOL_SOCKET, SO_RCVTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
+        setsockopt(handle, SOL_SOCKET, SO_SNDTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
+
+        descriptor = handle
+        return true
+    }
+
+    public func disconnect() {
+        lock.lock()
+        defer { lock.unlock() }
+        guard descriptor >= 0 else { return }
+        close(descriptor)
+        descriptor = -1
+    }
+
+    // MARK: Commands
+
+    public func status() -> FanControlStatus? {
+        guard let reply = send("STATUS"), reply.hasPrefix("OK ") else { return nil }
+
+        var fields: [String: Double] = [:]
+        for pair in reply.dropFirst(3).split(separator: " ") {
+            let halves = pair.split(separator: "=")
+            guard halves.count == 2, let value = Double(halves[1]) else { continue }
+            fields[String(halves[0])] = value
+        }
+
+        guard let actual = fields["actual"], let floor = fields["floor"],
+              let stock = fields["stock"], let max = fields["max"] else { return nil }
+
+        return FanControlStatus(
+            actualRPM: actual,
+            currentFloor: floor,
+            stockMinimum: stock,
+            maximum: max,
+            isModified: (fields["modified"] ?? 0) > 0
+        )
+    }
+
+    @discardableResult
+    public func setFloor(_ rpm: Double) -> Bool {
+        send("FLOOR \(Int(rpm.rounded()))")?.hasPrefix("OK") ?? false
+    }
+
+    @discardableResult
+    public func reset() -> Bool {
+        send("RESET")?.hasPrefix("OK") ?? false
+    }
+
+    private func send(_ command: String) -> String? {
+        lock.lock()
+        defer { lock.unlock() }
+        guard connectLocked() else { return nil }
+
+        var payload = command + "\n"
+        let written = payload.withUTF8 { bytes in
+            write(descriptor, bytes.baseAddress, bytes.count)
+        }
+        guard written > 0 else {
+            dropConnectionLocked()
+            return nil
+        }
+
+        var buffer = [UInt8](repeating: 0, count: 512)
+        let count = read(descriptor, &buffer, buffer.count)
+        guard count > 0 else {
+            dropConnectionLocked()
+            return nil
+        }
+
+        return String(decoding: buffer[0..<count], as: UTF8.self)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private func dropConnectionLocked() {
+        guard descriptor >= 0 else { return }
+        close(descriptor)
+        descriptor = -1
+    }
+}

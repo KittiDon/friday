@@ -1,0 +1,9 @@
+# SwiftPM build products — 240 MB of derived output, all reproducible.
+.build/
+.swiftpm/
+
+# The assembled .app bundle, rebuilt by Tools/build-app.sh.
+build/
+
+# macOS
+.DS_Store
