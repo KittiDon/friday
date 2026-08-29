@@ -23,6 +23,8 @@
     <true/>
     <key>NSHighResolutionCapable</key>
     <true/>
+    <key>NSAudioCaptureUsageDescription</key>
+    <string>Friday needs system audio access to mute or adjust individual apps.</string>
     <key>NSHumanReadableCopyright</key>
     <string>Built for a 2015 MacBook Air.</string>
 </dict>

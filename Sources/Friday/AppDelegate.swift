@@ -14,6 +14,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var clipboard: ClipboardHistory!
     private let cleaner = Cleaner()
     private let uninstaller = Uninstaller()
+    private let snippets = SnippetEngine()
+    private let capture = ScreenCapture()
+    private let mixer = AudioMixer()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         let store = VitalsStore()
@@ -35,11 +38,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             .store(in: &cancellables)
 
         registerWindowShortcuts()
+        // Silently a no-op without Accessibility; the panel explains why.
+        snippets.start()
         updateReadout()
         FileHandle.standardError.write(Data("Friday: ready\n".utf8))
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        mixer.unmuteAll()
+        snippets.stop()
         if let monitor = outsideClickMonitor { NSEvent.removeMonitor(monitor) }
     }
 
@@ -120,7 +127,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             store: store,
             clipboard: clipboard,
             cleaner: cleaner,
-            uninstaller: uninstaller
+            uninstaller: uninstaller,
+            snippets: snippets,
+            capture: capture,
+            mixer: mixer
         ) { NSApp.terminate(nil) }
         popover = NSPopover()
         popover.contentViewController = NSHostingController(rootView: panel)
@@ -143,6 +153,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func openPanel() {
         guard let button = statusItem.button else { return }
+        mixer.refresh()
         popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
         // Sampling speeds up only while someone is actually reading the numbers.
         store.setPanelOpen(true)

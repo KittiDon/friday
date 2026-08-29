@@ -11,6 +11,36 @@ import CoreAudio
 // `--temp` is a deliberately cheap path: it reads three known keys instead of
 // enumerating all 600-odd, so build scripts can poll it without adding load to
 // a machine that is already too warm.
+// `--ocr <file>` checks Vision text recognition against a known image.
+if let index = CommandLine.arguments.firstIndex(of: "--ocr"),
+   index + 1 < CommandLine.arguments.count {
+    let path = CommandLine.arguments[index + 1]
+    let url = URL(fileURLWithPath: path)
+    guard FileManager.default.fileExists(atPath: url.path) else {
+        print("no such file: \(path)")
+        exit(1)
+    }
+
+    let semaphore = DispatchSemaphore(value: 0)
+    var recognised: String?
+    Task {
+        recognised = await ScreenCapture.recogniseText(in: url)
+        semaphore.signal()
+    }
+    semaphore.wait()
+
+    if let recognised {
+        print("recognised \(recognised.count) characters:")
+        print("---")
+        print(recognised)
+        print("---")
+    } else {
+        print("no text recognised")
+        exit(1)
+    }
+    exit(0)
+}
+
 // `--audio` is a feasibility spike for per-app volume. The Core Audio
 // process-tap API is macOS 14.2+ and present in this SDK, but it is essentially
 // untested on Intel hardware running Sequoia via OpenCore, so this answers

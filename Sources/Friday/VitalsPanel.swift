@@ -3,8 +3,9 @@ import FridayCore
 
 enum PanelTab: String, CaseIterable, Identifiable {
     case vitals = "Vitals"
+    case audio = "Audio"
     case windows = "Windows"
-    case clipboard = "Clips"
+    case text = "Text"
     case disk = "Disk"
 
     var id: String { rawValue }
@@ -15,6 +16,9 @@ struct VitalsPanel: View {
     @ObservedObject var clipboard: ClipboardHistory
     @ObservedObject var cleaner: Cleaner
     @ObservedObject var uninstaller: Uninstaller
+    @ObservedObject var snippets: SnippetEngine
+    @ObservedObject var capture: ScreenCapture
+    @ObservedObject var mixer: AudioMixer
     var onQuit: () -> Void
 
     @State private var tab: PanelTab = .vitals
@@ -28,7 +32,7 @@ struct VitalsPanel: View {
             Divider()
             footer
         }
-        .frame(width: 306)
+        .frame(width: 334)
     }
 
     private var header: some View {
@@ -60,14 +64,25 @@ struct VitalsPanel: View {
             Group {
                 switch tab {
                 case .vitals: vitals
+                case .audio: AudioSection(mixer: mixer)
                 case .windows: WindowsSection(store: store)
-                case .clipboard: ClipboardSection(clipboard: clipboard)
+                case .text: textTools
                 case .disk: DiskSection(cleaner: cleaner, uninstaller: uninstaller)
                 }
             }
             .padding(10)
         }
         .frame(height: 430)
+    }
+
+    /// Capture, snippets and clipboard together: everything that moves text
+    /// in and out of other apps.
+    private var textTools: some View {
+        VStack(spacing: 8) {
+            CaptureSection(capture: capture)
+            SnippetsSection(snippets: snippets, accessibilityTrusted: store.accessibilityTrusted)
+            ClipboardSection(clipboard: clipboard)
+        }
     }
 
     private var vitals: some View {
