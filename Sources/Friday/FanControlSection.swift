@@ -26,8 +26,11 @@ struct FanControlSection: View {
     }
 
     private var rpmLabel: String? {
-        guard let status = store.fanControl else { return nil }
-        return String(format: "%.0f RPM", status.actualRPM)
+        // Read directly rather than via the helper: this updates at the panel's
+        // own cadence (every second while open), where the helper's STATUS was
+        // only refreshed on the slow tick and appeared frozen.
+        guard let fan = store.vitals.fans.first else { return nil }
+        return String(format: "%.0f RPM", fan.actualRPM)
     }
 
     private func modePicker(_ status: FanControlStatus) -> some View {
@@ -64,7 +67,7 @@ struct FanControlSection: View {
     private func meter(_ status: FanControlStatus) -> some View {
         VStack(alignment: .leading, spacing: 3) {
             MeterBar(
-                fraction: status.loadFraction,
+                fraction: liveLoadFraction(status),
                 tint: status.mode == .max ? .orange : loadTint(status.loadFraction)
             )
             HStack {
@@ -76,6 +79,14 @@ struct FanControlSection: View {
             .monospacedDigit()
             .foregroundStyle(.tertiary)
         }
+    }
+
+    /// Meter follows the live reading too, not the helper's last answer.
+    private func liveLoadFraction(_ status: FanControlStatus) -> Double {
+        guard let fan = store.vitals.fans.first else { return status.loadFraction }
+        let span = status.maximum - status.stockMinimum
+        guard span > 0 else { return 0 }
+        return min(max((fan.actualRPM - status.stockMinimum) / span, 0), 1)
     }
 
     private var explanation: some View {

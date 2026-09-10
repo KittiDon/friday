@@ -83,7 +83,15 @@ public final class SMCFanController {
     /// something else changed the key behind our back.
     public func currentMode() -> FanMode {
         guard let floor = currentFloor() else { return .auto }
-        return floor >= maximum - 50 ? .max : .auto
+
+        // Ask for the ceiling and the SMC may hand back slightly less — this
+        // Mac reports a 6500 maximum but clamps the *minimum* to 6400. A tight
+        // "within 50 of maximum" test therefore read a correctly applied max
+        // as auto, and the button deselected itself a second after being
+        // pressed. Judge by which end of its own range the floor sits at.
+        let span = maximum - stockMinimum
+        guard span > 0 else { return .auto }
+        return (floor - stockMinimum) / span >= 0.9 ? .max : .auto
     }
 
     public func status() -> Status? {
@@ -120,12 +128,23 @@ public final class SMCFanController {
     /// unreachable by construction.
     @discardableResult
     public func setMode(_ mode: FanMode) throws -> Bool {
-        if tryOverride(mode) {
-            lastMechanism = .override
-            return true
-        }
+        // Minimum first, deliberately.
+        //
+        // The override path (FS! plus target) is what most third-party fan
+        // tools use, which is exactly the problem: on a Mac also running
+        // FanPilot or Macs Fan Control, they rewrite those keys every second
+        // and Friday's setting is gone within two. F0Mn is untouched by them,
+        // and since effective speed is max(minimum, target) a raised floor wins
+        // regardless of what anything else asks for.
+        //
+        // It is also the safer mechanism: a floor can only make the fan spin
+        // faster, never hold it down while the chip heats.
         if tryMinimum(mode) {
             lastMechanism = .minimum
+            return true
+        }
+        if tryOverride(mode) {
+            lastMechanism = .override
             return true
         }
         lastMechanism = .none
@@ -148,6 +167,7 @@ public final class SMCFanController {
             return (UInt16(smc.value("FS! ") ?? 0) & bit) != 0
         case .auto:
             try? smc.writeValue(overrideKey, value: Double(current & ~bit))
+            // Clearing the bit hands the fan back to the SMC's own curve.
             return (UInt16(smc.value("FS! ") ?? 0) & bit) == 0
         }
     }

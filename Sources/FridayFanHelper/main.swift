@@ -32,7 +32,10 @@ let statePath = "/var/db/com.kirtan.friday.fan-stock"
 // Short, because the helper serves one client at a time: a connection that
 // goes quiet must not block every other client for minutes. Clients send a
 // command and disconnect, so this only ever bites a stalled one.
-let clientTimeoutSeconds: time_t = 10
+// Long enough that a panel sitting idle does not lose its mode, short enough
+// that a crashed app still hands the fan back promptly. The app pings well
+// inside this while a non-auto mode is active.
+let clientTimeoutSeconds: time_t = 90
 
 func log(_ message: String) {
     FileHandle.standardError.write(Data("friday-fan: \(message)\n".utf8))

@@ -198,6 +198,13 @@ public final class VitalsStore: ObservableObject {
             next.network = networkSampler.sample()
         }
 
+        // A held fan mode lives only as long as the helper connection, so it is
+        // refreshed every tick rather than every tenth. That doubles as the
+        // keepalive; letting it lapse would silently drop back to auto.
+        if fanControl?.mode != .auto && fanHelperInstalled {
+            refreshFanStatus()
+        }
+
         if slowTickCounter == 0 {
             next.battery = batterySampler.sample()
             next.disk = diskSampler.sample()
