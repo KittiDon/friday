@@ -2,6 +2,7 @@ import Foundation
 import CoreAudio
 import AppKit
 import Combine
+import Darwin
 
 public struct AudioProcess: Identifiable, Sendable, Equatable {
     public let id: AudioObjectID
@@ -16,6 +17,15 @@ public struct AudioProcess: Identifiable, Sendable, Equatable {
            let localized = app.localizedName {
             return localized
         }
+        if bundleID.hasPrefix("pid:") {
+            // No bundle: ask the process table what this actually is.
+            var name = [CChar](repeating: 0, count: 1024)
+            if proc_name(pid, &name, UInt32(name.count)) > 0 {
+                return String(cString: name)
+            }
+            return "PID \(pid)"
+        }
+
         // Fall back to the last meaningful component of the bundle identifier.
         let parts = bundleID.split(separator: ".")
         if let last = parts.last, last != "helper" { return String(last).capitalized }
@@ -50,7 +60,7 @@ public enum AudioProcessList {
         return value as String
     }
 
-    static func integer(_ object: AudioObjectID, _ selector: AudioObjectPropertySelector) -> UInt32? {
+    public static func integer(_ object: AudioObjectID, _ selector: AudioObjectPropertySelector) -> UInt32? {
         var property = address(selector)
         var size = UInt32(MemoryLayout<UInt32>.size)
         var value: UInt32 = 0
@@ -79,20 +89,30 @@ public enum AudioProcessList {
         var result: [AudioProcess] = []
 
         for object in objects {
-            guard let bundleID = string(object, kAudioProcessPropertyBundleID),
-                  !bundleID.isEmpty else { continue }
-
             let playing = (integer(object, kAudioProcessPropertyIsRunningOutput) ?? 0) != 0
             if playingOnly && !playing { continue }
 
-            // Collapse a browser's many helpers into one entry.
-            let root = bundleID.replacingOccurrences(of: ".helper", with: "")
-                .replacingOccurrences(of: ".Helper", with: "")
-            guard !seen.contains(root) else { continue }
-            seen.insert(root)
-
             let pid = integer(object, kAudioProcessPropertyPID).map { pid_t(bitPattern: $0) } ?? -1
-            result.append(AudioProcess(id: object, bundleID: root, pid: pid, isPlaying: playing))
+            let rawBundle = string(object, kAudioProcessPropertyBundleID) ?? ""
+
+            // Command line tools have no bundle identifier at all — `afplay` is
+            // the obvious example. Dropping those would hide real audio, so they
+            // are keyed by PID instead.
+            let identity: String
+            if rawBundle.isEmpty {
+                guard pid > 0 else { continue }
+                identity = "pid:\(pid)"
+            } else {
+                // Collapse a browser's many helpers into one entry.
+                identity = rawBundle
+                    .replacingOccurrences(of: ".helper", with: "")
+                    .replacingOccurrences(of: ".Helper", with: "")
+            }
+
+            guard !seen.contains(identity) else { continue }
+            seen.insert(identity)
+
+            result.append(AudioProcess(id: object, bundleID: identity, pid: pid, isPlaying: playing))
         }
 
         return result.sorted { left, right in

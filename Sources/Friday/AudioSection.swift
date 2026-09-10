@@ -55,12 +55,12 @@ struct AudioSection: View {
 
     private var explanation: some View {
         HStack(spacing: 6) {
-            Text("Muting uses a Core Audio tap — no mixing, no CPU cost.")
+            Text("Muting is free. Anything other than 100% runs a live mixer.")
                 .font(.system(size: 10))
                 .foregroundStyle(.tertiary)
             Spacer(minLength: 4)
-            if !mixer.mutedBundleIDs.isEmpty {
-                Button("Unmute all") { mixer.unmuteAll() }
+            if mixer.hasActiveChanges {
+                Button("Reset all") { mixer.unmuteAll() }
                     .buttonStyle(.plain)
                     .font(.system(size: 10, weight: .medium))
                     .foregroundStyle(Color.accentColor)
@@ -74,7 +74,22 @@ private struct AudioRow: View {
     let process: AudioProcess
     @ObservedObject var mixer: AudioMixer
 
+    /// Local while dragging so the slider stays smooth; the pipeline is only
+    /// told the final value.
+    @State private var draft: Float?
+
     var body: some View {
+        VStack(spacing: 4) {
+            header
+            slider
+        }
+        .padding(.horizontal, 7)
+        .padding(.vertical, 5)
+        .background(Color.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 6))
+        .opacity(process.isPlaying ? 1 : 0.7)
+    }
+
+    private var header: some View {
         HStack(spacing: 7) {
             icon
             VStack(alignment: .leading, spacing: 0) {
@@ -88,12 +103,45 @@ private struct AudioRow: View {
                 }
             }
             Spacer(minLength: 4)
+            Text(levelLabel)
+                .font(.system(size: 9, weight: .medium, design: .rounded))
+                .monospacedDigit()
+                .foregroundStyle(levelTint)
             muteButton
         }
-        .padding(.horizontal, 7)
-        .padding(.vertical, 4)
-        .background(Color.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 6))
-        .opacity(process.isPlaying ? 1 : 0.65)
+    }
+
+    private var slider: some View {
+        Slider(
+            value: Binding(
+                get: { Double(draft ?? mixer.volume(for: process)) },
+                set: { draft = Float($0) }
+            ),
+            in: 0...2,
+            onEditingChanged: { editing in
+                guard !editing, let value = draft else { return }
+                mixer.setVolume(value, for: process)
+                draft = nil
+            }
+        )
+        .controlSize(.mini)
+        .disabled(muted)
+        .opacity(muted ? 0.4 : 1)
+    }
+
+    private var currentLevel: Float {
+        draft ?? mixer.volume(for: process)
+    }
+
+    private var levelLabel: String {
+        muted ? "muted" : "\(Int(currentLevel * 100))%"
+    }
+
+    private var levelTint: Color {
+        if muted { return .orange }
+        if currentLevel > 1.05 { return .orange }
+        if abs(currentLevel - 1.0) < 0.01 { return .secondary }
+        return .accentColor
     }
 
     @ViewBuilder

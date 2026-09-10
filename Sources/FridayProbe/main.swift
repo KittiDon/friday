@@ -12,6 +12,58 @@ import CoreGraphics
 // `--temp` is a deliberately cheap path: it reads three known keys instead of
 // enumerating all 600-odd, so build scripts can poll it without adding load to
 // a machine that is already too warm.
+// `--gain` builds a real gain pipeline on a live audio process and measures
+// what it costs. Creating a tap proves the API works; this proves the mixer is
+// actually usable on a 1.6 GHz dual-core, which is a different question.
+if CommandLine.arguments.contains("--gain") {
+    guard #available(macOS 14.2, *) else {
+        print("needs macOS 14.2")
+        exit(1)
+    }
+
+    let candidates = AudioProcessList.current(playingOnly: true)
+    let targets = candidates.isEmpty ? AudioProcessList.current(playingOnly: false) : candidates
+    guard let target = targets.first else {
+        print("no audio process to test")
+        exit(1)
+    }
+
+    print("target: \(target.name)  (\(target.bundleID))")
+    print("playing: \(target.isPlaying)")
+
+    func cpuSeconds() -> Double {
+        var usage = rusage()
+        guard getrusage(RUSAGE_SELF, &usage) == 0 else { return 0 }
+        let user = Double(usage.ru_utime.tv_sec) + Double(usage.ru_utime.tv_usec) / 1_000_000
+        let system = Double(usage.ru_stime.tv_sec) + Double(usage.ru_stime.tv_usec) / 1_000_000
+        return user + system
+    }
+
+    print("\nbuilding pipeline at 50% gain...")
+    let before = cpuSeconds()
+    let started = Date()
+
+    guard let pipeline = ProcessGainPipeline(process: target.id, name: target.name, gain: 0.5) else {
+        print("\u{001B}[31mPIPELINE FAILED\u{001B}[0m — could not build tap + aggregate device + IOProc")
+        exit(1)
+    }
+    print("\u{001B}[32mPIPELINE RUNNING\u{001B}[0m")
+
+    let seconds = 6.0
+    Thread.sleep(forTimeInterval: seconds)
+    pipeline.gain = 1.5
+    Thread.sleep(forTimeInterval: 2.0)
+
+    let elapsed = Date().timeIntervalSince(started)
+    let consumed = cpuSeconds() - before
+    pipeline.cleanUp()
+
+    print("torn down cleanly")
+    print(String(format: "\nCPU consumed: %.3f s over %.1f s wall = %.2f%% of one core",
+                 consumed, elapsed, consumed / elapsed * 100))
+    exit(0)
+}
+
 // `--windows` checks what the switcher can actually see. Window *titles* need
 // Screen Recording permission on modern macOS; without it the list degrades to
 // application names, which is worth knowing explicitly rather than discovering.
@@ -128,6 +180,35 @@ if CommandLine.arguments.contains("--audio") {
         print("process list read failed (OSStatus \(listStatus))")
         exit(1)
     }
+
+    // Is the property even implemented here? A selector that is absent is a
+    // different problem from one that reports false, and the fix differs.
+    func supports(_ object: AudioObjectID, _ selector: AudioObjectPropertySelector) -> Bool {
+        var address = AudioObjectPropertyAddress(
+            mSelector: selector,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        return AudioObjectHasProperty(object, &address)
+    }
+
+    if let sample = AudioProcessList.current(playingOnly: false).first {
+        print("property support on \(sample.name):")
+        print("  IsRunning:       \(supports(sample.id, kAudioProcessPropertyIsRunning))")
+        print("  IsRunningOutput: \(supports(sample.id, kAudioProcessPropertyIsRunningOutput))")
+        print("  IsRunningInput:  \(supports(sample.id, kAudioProcessPropertyIsRunningInput))")
+        let running = AudioProcessList.integer(sample.id, kAudioProcessPropertyIsRunning) ?? 999
+        let output = AudioProcessList.integer(sample.id, kAudioProcessPropertyIsRunningOutput) ?? 999
+        print("  values: IsRunning=\(running) IsRunningOutput=\(output)  (999 = read failed)")
+        print("")
+    }
+
+    // Does macOS actually report which processes are producing output?
+    let tracked = AudioProcessList.current(playingOnly: false)
+    let playing = tracked.filter(\.isPlaying)
+    print("tracked processes: \(tracked.count), reporting playing: \(playing.count)")
+    for process in playing { print("  playing: \(process.name)") }
+    print("")
 
     print("audio processes: \(count)")
     var named: [(AudioObjectID, String)] = []

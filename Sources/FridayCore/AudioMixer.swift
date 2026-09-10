@@ -20,8 +20,13 @@ public final class AudioMixer: ObservableObject {
     @Published public private(set) var isAvailable = false
     @Published public private(set) var lastError: String?
 
-    /// bundle identifier -> live tap object
+    /// Per-app volume, 0...2. Absent means untouched.
+    @Published public private(set) var volumes: [String: Float] = [:]
+
+    /// bundle identifier -> live tap object (mute; no pipeline)
     private var taps: [String: AudioObjectID] = [:]
+    /// bundle identifier -> live gain pipeline (volume; real-time IOProc)
+    private var pipelines: [String: Any] = [:]
 
     public init() {
         isAvailable = Self.tapsSupported
@@ -35,6 +40,11 @@ public final class AudioMixer: ObservableObject {
                 AudioHardwareDestroyProcessTap(tap)
             }
         }
+        if #available(macOS 14.2, *) {
+            for pipeline in pipelines.values {
+                (pipeline as? ProcessGainPipeline)?.cleanUp()
+            }
+        }
     }
 
     private static var tapsSupported: Bool {
@@ -45,10 +55,13 @@ public final class AudioMixer: ObservableObject {
     public func refresh() {
         processes = AudioProcessList.current(playingOnly: false)
 
-        // An app that quit takes its tap with it.
+        // An app that quit takes its tap and pipeline with it.
         let live = Set(processes.map(\.bundleID))
         for bundleID in taps.keys where !live.contains(bundleID) {
             destroyTap(for: bundleID)
+        }
+        for bundleID in pipelines.keys where !live.contains(bundleID) {
+            destroyPipeline(for: bundleID)
         }
     }
 
@@ -58,6 +71,63 @@ public final class AudioMixer: ObservableObject {
 
     public func toggleMute(_ process: AudioProcess) {
         isMuted(process) ? unmute(process) : mute(process)
+    }
+
+    // MARK: Volume
+
+    public func volume(for process: AudioProcess) -> Float {
+        volumes[process.bundleID] ?? 1.0
+    }
+
+    /// Sets an app's playback level, where 1.0 is untouched and 2.0 is double.
+    ///
+    /// Only a level other than 1.0 builds the real-time pipeline. Returning to
+    /// 1.0 tears it down again, so an app at normal volume costs nothing —
+    /// which is the whole point on a two-core machine.
+    public func setVolume(_ value: Float, for process: AudioProcess) {
+        guard #available(macOS 14.2, *) else { return }
+
+        let clamped = max(0, min(value, 2.0))
+        let bundleID = process.bundleID
+
+        // Volume and mute are two ways of saying the same thing; muting wins
+        // until it is lifted, so adjusting the slider releases it.
+        if isMuted(process) { destroyTap(for: bundleID) }
+
+        if abs(clamped - 1.0) < 0.01 {
+            destroyPipeline(for: bundleID)
+            volumes.removeValue(forKey: bundleID)
+            return
+        }
+
+        volumes[bundleID] = clamped
+
+        // An existing pipeline just takes the new level; no need to rebuild.
+        if let existing = pipelines[bundleID] as? ProcessGainPipeline {
+            existing.gain = clamped
+            return
+        }
+
+        guard let pipeline = ProcessGainPipeline(
+            process: process.id,
+            name: process.name,
+            gain: clamped
+        ) else {
+            volumes.removeValue(forKey: bundleID)
+            lastError = "Could not set the volume for \(process.name)."
+            return
+        }
+
+        pipelines[bundleID] = pipeline
+        lastError = nil
+    }
+
+    private func destroyPipeline(for bundleID: String) {
+        guard #available(macOS 14.2, *) else { return }
+        if let pipeline = pipelines.removeValue(forKey: bundleID) as? ProcessGainPipeline {
+            pipeline.cleanUp()
+        }
+        volumes.removeValue(forKey: bundleID)
     }
 
     // MARK: Muting
@@ -104,9 +174,17 @@ public final class AudioMixer: ObservableObject {
         mutedBundleIDs.remove(bundleID)
     }
 
-    /// Restores every app. Called on quit, and available as a panic button.
+    /// Restores every app to normal. Called on quit, and available as a panic
+    /// button — nothing Friday does to audio should be hard to undo.
     public func unmuteAll() {
         for bundleID in Array(taps.keys) { destroyTap(for: bundleID) }
+        for bundleID in Array(pipelines.keys) { destroyPipeline(for: bundleID) }
         mutedBundleIDs.removeAll()
+        volumes.removeAll()
+    }
+
+    /// True when anything is currently altered.
+    public var hasActiveChanges: Bool {
+        !mutedBundleIDs.isEmpty || !volumes.isEmpty
     }
 }
