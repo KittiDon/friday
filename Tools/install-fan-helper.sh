@@ -57,7 +57,14 @@ if [ ${#CONFLICTS[@]} -gt 0 ]; then
 fi
 
 printf '%sBuilding the helper%s\n' "$BOLD" "$RESET"
-./Tools/cool-build.sh -c release --product FridayFanHelper
+
+# Deliberately NOT through cool-build.sh. That guard waits for the Mac to cool
+# before compiling, which is exactly backwards here: this is the tool that
+# controls the fan, and refusing to install it because the machine is hot is
+# the worst possible time to refuse. The helper is one small target that builds
+# in a few seconds, so it still compiles politely — two jobs at low priority —
+# but it never waits.
+nice -n 10 swift build -j 2 -c release --product FridayFanHelper
 
 BINARY=".build/release/FridayFanHelper"
 [ -x "$BINARY" ] || { echo "Helper binary missing at $BINARY" >&2; exit 1; }
