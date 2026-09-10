@@ -98,19 +98,44 @@ public final class SMCFanController {
     }
 
     /// Applies a mode. Requires root.
-    public func setMode(_ mode: FanMode) throws {
-        guard let key = minimumKey else { throw SMCError.notConnected }
+    ///
+    /// Uses the SMC's manual-override path — `FS!` plus the target `F0Tg` —
+    /// because raising the minimum alone does not work here: writing `F0Mn`
+    /// returns success and changes nothing, most likely because the controller
+    /// rejects a minimum equal to the maximum.
+    ///
+    /// Manual override is only ever used to pin the fan at its *maximum*. A low
+    /// target is never written, so the mode that could actually overheat this
+    /// Mac remains unreachable, and `auto` hands control back wholesale by
+    /// clearing the override bit.
+    ///
+    /// Every write is read back. The SMC reports success for writes it then
+    /// ignores, so an unverified write tells you nothing.
+    @discardableResult
+    public func setMode(_ mode: FanMode) throws -> Bool {
+        guard let overrideKey = SMCKey("FS! "),
+              let targetKey = SMCKey("F\(index)Tg") else { throw SMCError.notConnected }
+
+        let bit = UInt16(1) << UInt16(index)
+        let current = UInt16(smc.value("FS! ") ?? 0)
+
         switch mode {
-        case .auto:
-            try smc.writeValue(key, value: stockMinimum)
         case .max:
-            try smc.writeValue(key, value: maximum)
+            // Target first, so the fan never sits in manual at a stale value.
+            try smc.writeValue(targetKey, value: maximum)
+            try smc.writeValue(overrideKey, value: Double(current | bit))
+        case .auto:
+            // Clearing the bit returns the fan to the Mac's own curve; the
+            // target is then the controller's to set.
+            try smc.writeValue(overrideKey, value: Double(current & ~bit))
         }
+
+        return currentMode() == mode
     }
 
-    /// Puts the fan back exactly as the hardware shipped it.
+    /// Puts the fan back under the Mac's own control.
     public func restoreStock() throws {
-        try setMode(.auto)
+        _ = try setMode(.auto)
     }
 }
 

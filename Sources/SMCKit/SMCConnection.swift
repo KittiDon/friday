@@ -150,7 +150,8 @@ public final class SMCConnection {
         let info = SMCKeyInfo(
             key: key,
             dataSize: output.keyInfoDataSize,
-            rawType: SMCKey(code: output.keyInfoDataType).description
+            rawType: SMCKey(code: output.keyInfoDataType).description,
+            attributes: output.keyInfoDataAttributes
         )
 
         lock.lock()

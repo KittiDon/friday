@@ -229,7 +229,11 @@ func handle(_ line: String) -> String {
             return "OK mode=\(mode.rawValue)"
         }
         do {
-            try fan.setMode(mode)
+            let took = try fan.setMode(mode)
+            guard took else {
+                log("SMC accepted the write for \(mode.rawValue) but did not apply it")
+                return "ERR the SMC ignored the write"
+            }
             appliedMode = mode
             log("mode set to \(mode.rawValue)")
             return "OK mode=\(mode.rawValue)"

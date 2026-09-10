@@ -50,8 +50,14 @@ public struct SMCKeyInfo: Sendable {
     public let key: SMCKey
     public let dataSize: UInt32
     public let rawType: String
+    /// Raw attribute byte. 0x80 marks readable, 0x40 writable — confirmed on
+    /// this hardware: the fan's settable keys report 0xc0/0xd0 while actual RPM
+    /// and fan count, which are measurements, report 0x90/0x80.
+    public let attributes: UInt8
 
     public var type: SMCDataType? { SMCDataType(rawValue: rawType) }
+    public var isReadable: Bool { attributes & 0x80 != 0 }
+    public var isWritable: Bool { attributes & 0x40 != 0 }
 }
 
 public enum SMCError: Error, CustomStringConvertible {

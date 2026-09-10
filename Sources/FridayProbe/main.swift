@@ -62,6 +62,26 @@ if let index = CommandLine.arguments.firstIndex(of: "--fanproto"),
     exit(ok ? 0 : 1)
 }
 
+// `--fankeys` asks the SMC which fan keys it will actually accept writes for.
+if CommandLine.arguments.contains("--fankeys") {
+    let smc = SMCConnection()
+    guard (try? smc.open()) != nil else { print("SMC unavailable"); exit(1) }
+    defer { smc.close() }
+
+    print("key    type   size  attr  bits      value")
+    for name in ["F0Mn", "F0Mx", "F0Tg", "F0Ac", "FS! ", "FNum"] {
+        guard let key = SMCKey(name), let info = try? smc.keyInfo(for: key) else {
+            print("  \(name)  — not present")
+            continue
+        }
+        let value = smc.value(name).map { String(format: "%.0f", $0) } ?? "—"
+        let bits = String(info.attributes, radix: 2)
+        let padded = String(repeating: "0", count: max(0, 8 - bits.count)) + bits
+        print("  \(name)  \(info.rawType)  \(info.dataSize)   0x\(String(format: "%02x", info.attributes)) \(padded)  \(value)")
+    }
+    exit(0)
+}
+
 // `--fan` reports what the fan controller sees and which mode it derives, plus
 // whether the menu bar glyphs actually resolve on this macOS.
 if CommandLine.arguments.contains("--fan") {
