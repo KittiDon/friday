@@ -19,6 +19,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let capture = ScreenCapture()
     private let mixer = AudioMixer()
     private let switcherController = SwitcherController()
+    private let keepAwake = KeepAwake()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         let store = VitalsStore()
@@ -43,6 +44,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // Silently a no-op without Accessibility; the panel explains why.
         snippets.start()
         registerSwitcherShortcut()
+        registerPastePlainShortcut()
         updateReadout()
         FileHandle.standardError.write(Data("Friday: ready\n".utf8))
     }
@@ -50,6 +52,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationWillTerminate(_ notification: Notification) {
         mixer.unmuteAll()
         snippets.stop()
+        keepAwake.stop()
         switcherController.dismiss()
         if let monitor = outsideClickMonitor { NSEvent.removeMonitor(monitor) }
     }
@@ -86,6 +89,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         if !claimed {
             FileHandle.standardError.write(Data("Friday: ⌥Tab is already taken\n".utf8))
+        }
+    }
+
+    /// ⌥⌘V pastes without formatting, leaving the rich original on the clipboard.
+    private func registerPastePlainShortcut() {
+        let shortcut = Shortcut(
+            keyCode: UInt32(kVK_ANSI_V),
+            modifiers: UInt32(optionKey | cmdKey),
+            display: "⌥⌘V"
+        )
+        HotKeyManager.shared.register(shortcut) {
+            PastePlain.paste()
         }
     }
 
@@ -149,7 +164,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             uninstaller: uninstaller,
             snippets: snippets,
             capture: capture,
-            mixer: mixer
+            mixer: mixer,
+            keepAwake: keepAwake
         ) { NSApp.terminate(nil) }
         popover = NSPopover()
         popover.contentViewController = NSHostingController(rootView: panel)

@@ -7,6 +7,7 @@ struct ClipboardSection: View {
 
     var body: some View {
         VStack(spacing: 8) {
+            hint
             searchField
             if filtered.isEmpty {
                 empty
@@ -14,6 +15,12 @@ struct ClipboardSection: View {
                 list
             }
         }
+    }
+
+    private var hint: some View {
+        Text("⌥⌘V pastes without formatting.")
+            .font(.system(size: 10))
+            .foregroundStyle(.tertiary)
     }
 
     private var searchField: some View {

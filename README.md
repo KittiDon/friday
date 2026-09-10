@@ -32,8 +32,16 @@ search and pins, and trigger-based snippet expansion.
 containers, preferences and helpers. Everything moves to Trash. Nothing is ever
 deleted outright.
 
-**Audio** — mute individual apps. Uses a `CATapMutedWhenTapped` tap that is created
-and never read, so there is no mixing and no per-sample CPU cost.
+**Audio** — per-app volume and mute. Muting uses a `CATapMutedWhenTapped` tap that is
+created and never read, so it costs nothing at all. Any level other than 100% builds a
+real pipeline — tap, private aggregate device, and an IOProc that scales the audio —
+which measures **0.40 % of one core** per adjusted app in a release build. Returning a
+slider to 100% tears the pipeline down again.
+
+**Quick tools** — keep awake on a power assertion, plus one-click toggles for
+appearance, hidden files, Trash, screen lock, display sleep, ejecting disks, and
+restarting Finder or the Dock. ⌥⌘V pastes without formatting and puts the rich
+original back on the clipboard afterwards.
 
 ## Energy
 
@@ -47,8 +55,13 @@ and ~30 MB**.
 Requires only the Command Line Tools — no Xcode.
 
 ```sh
-Tools/build-app.sh          # compiles and assembles build/Friday.app
+Tools/build-app.sh            # debug build, for development
+Tools/build-app.sh --release  # what you should actually run
 ```
+
+Use the release build. The audio gain pipeline is twelve times cheaper optimised
+(0.40 % of one core versus 4.77 %), which is the difference between a feature worth
+using on this hardware and one that is not.
 
 Builds go through a thermal guard that refuses to start above 88 °C and compiles at
 `nice -n 10` on two jobs, because sustained all-core work on this machine reaches
@@ -70,7 +83,7 @@ Accessibility on every rebuild.
 |---|---|---|
 | Accessibility | Window snapping, switcher raising, snippets | Those features stay off |
 | Screen Recording | Window *titles* in the switcher | Switcher lists apps, not windows |
-| System Audio | Per-app mute | Muting fails |
+| System Audio | Per-app volume and mute | Audio control fails |
 
 Vitals, thermals and disk tools need no permissions at all.
 
@@ -85,6 +98,7 @@ swift run FridayProbe --disk     # what the cleaner would reclaim
 swift run FridayProbe --windows  # what the switcher can see
 swift run FridayProbe --audio    # per-app audio tap feasibility
 swift run FridayProbe --ocr FILE # Vision text recognition
+swift run FridayProbe --gain     # builds a real gain pipeline and measures its cost
 ```
 
 ## Licence

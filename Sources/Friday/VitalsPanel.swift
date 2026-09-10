@@ -19,6 +19,7 @@ struct VitalsPanel: View {
     @ObservedObject var snippets: SnippetEngine
     @ObservedObject var capture: ScreenCapture
     @ObservedObject var mixer: AudioMixer
+    @ObservedObject var keepAwake: KeepAwake
     var onQuit: () -> Void
 
     @State private var tab: PanelTab = .vitals
@@ -87,6 +88,7 @@ struct VitalsPanel: View {
 
     private var vitals: some View {
         VStack(spacing: 8) {
+            ToolsSection(keepAwake: keepAwake)
             ThermalSection(store: store)
             FanControlSection(store: store)
             CPUSection(store: store)
