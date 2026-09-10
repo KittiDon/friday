@@ -22,6 +22,40 @@ PLIST_DEST="/Library/LaunchDaemons/${LABEL}.plist"
 BOLD=$'\033[1m'; DIM=$'\033[2m'; RESET=$'\033[0m'
 GREEN=$'\033[32m'; YELLOW=$'\033[33m'
 
+# --- Conflict check -----------------------------------------------------------
+#
+# Several tools can write SMC fan keys, and only one of them should. Friday
+# records F0Mn at startup and treats it as the factory floor; if another tool
+# has already changed it, Friday would memorise *that* as stock and never
+# restore the real default. Two controllers also simply fight, each overwriting
+# the other's target.
+#
+# So this refuses to install alongside a known fan tool unless explicitly forced.
+
+CONFLICTS=()
+[ -d "/Applications/FanPilot.app" ] && CONFLICTS+=("FanPilot")
+[ -d "/Applications/Macs Fan Control.app" ] && CONFLICTS+=("Macs Fan Control")
+[ -d "/Applications/TG Pro.app" ] && CONFLICTS+=("TG Pro")
+[ -d "/Applications/smcFanControl.app" ] && CONFLICTS+=("smcFanControl")
+
+if [ ${#CONFLICTS[@]} -gt 0 ] && [ "${1:-}" != "--force" ]; then
+    printf '%sAnother fan controller is installed:%s\n' "$YELLOW" "$RESET"
+    for name in "${CONFLICTS[@]}"; do printf '  · %s\n' "$name"; done
+    printf '\n'
+    printf 'Friday reads the fan minimum at startup and remembers it as the factory\n'
+    printf 'default. If one of these has already changed it, Friday would memorise the\n'
+    printf "wrong value and never restore your fan properly. Two controllers also just\n"
+    printf 'overwrite each other.\n\n'
+    printf 'Quit and uninstall the other tool first, or run:\n'
+    printf '  %s --force\n' "$0"
+    printf '\n%sNothing was installed.%s\n' "$DIM" "$RESET"
+    exit 1
+fi
+
+if [ ${#CONFLICTS[@]} -gt 0 ]; then
+    printf '%sForcing install alongside: %s%s\n\n' "$YELLOW" "${CONFLICTS[*]}" "$RESET"
+fi
+
 printf '%sBuilding the helper%s\n' "$BOLD" "$RESET"
 ./Tools/cool-build.sh -c release --product FridayFanHelper
 

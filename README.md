@@ -18,7 +18,11 @@ SMC temperatures. Sensors are discovered by enumerating the SMC at runtime rathe
 than from a per-model table, so this works on any Intel Mac. Battery health, cycle
 count and live wattage read straight from the battery controller.
 
-**Fan floor** — raises the fan's *minimum* RPM. Apple's stock curve reacts slowly;
+**Fan floor** — raises the fan's *minimum* RPM. **Only install this if no other fan
+tool is present.** FanPilot, Macs Fan Control, TG Pro and smcFanControl all write the
+same SMC keys; Friday records the fan minimum at startup as the factory default, so if
+another tool has already changed it Friday would memorise the wrong value and never
+restore properly. The installer refuses to run alongside one unless forced. Apple's stock curve reacts slowly;
 on this machine short bursts of load reach 90 °C+ while the fan is still near idle.
 Friday only ever writes `F0Mn`, never `FS!`, so the SMC keeps its own curve and stays
 free to spin faster. It cannot slow the fan down. Requires a small root helper.
@@ -76,7 +80,10 @@ Tjmax (105 °C).
 
 ### One-time setup
 
+Run these **from the Friday directory**:
+
 ```sh
+cd ~/Desktop/"Claude code"/Friday
 Tools/make-signing-cert.sh     # stable signing identity, so permissions survive rebuilds
 Tools/install-fan-helper.sh    # root helper for fan control (asks for your password)
 ```
