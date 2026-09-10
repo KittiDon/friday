@@ -27,11 +27,8 @@ on this machine short bursts of load reach 90 °C+ while the fan is still near i
 Friday only ever writes `F0Mn`, never `FS!`, so the SMC keeps its own curve and stays
 free to spin faster. It cannot slow the fan down. Requires a small root helper.
 
-**Windows** — snap to halves, thirds, quarters, corners, maximise, or move between
-displays, on global shortcuts. Plus an ⌥Tab window switcher.
-
-**Text** — screenshots and offline OCR (Vision, on-device), clipboard history with
-search and pins, and trigger-based snippet expansion.
+**Capture** — screenshots and offline text recognition. OCR runs through Vision
+entirely on-device; nothing is uploaded.
 
 **Disk** — reclaim caches, logs and leftovers; uninstall an app along with its
 containers, preferences and helpers. Everything moves to Trash. Nothing is ever
@@ -49,10 +46,8 @@ consecutive minutes. That last one exists because of a real incident on this mac
 a wedged `corespeechd` held 57 % of the CPU for twenty-nine hours, sat the Mac at
 98–104 °C, and nothing in macOS surfaced it. Restarting it dropped the machine 22 °C.
 
-**Quick tools** — keep awake on a power assertion, plus one-click toggles for
-appearance, hidden files, Trash, screen lock, display sleep, ejecting disks, and
-restarting Finder or the Dock. ⌥⌘V pastes without formatting and puts the rich
-original back on the clipboard afterwards.
+**Quick tools** — keep awake on a power assertion, plus one-click Empty Trash, lock
+screen, and turn the display off.
 
 ## Energy
 
@@ -95,14 +90,13 @@ Accessibility on every rebuild.
 
 | Permission | Needed for | Without it |
 |---|---|---|
-| Accessibility | Window snapping, switcher raising, snippets | Those features stay off |
-| Screen Recording | Window *titles* in the switcher | Switcher lists apps, not windows |
 | System Audio | Per-app volume and mute | Audio control fails |
 
 Settings live in the panel: what the menu bar shows, alert thresholds, stuck-process
 detection, and start-at-login.
 
-Vitals, thermals and disk tools need no permissions at all.
+Only per-app audio needs a permission. Vitals, thermals, fan, capture and disk
+tools need none.
 
 ## Diagnostics
 
@@ -112,7 +106,6 @@ Vitals, thermals and disk tools need no permissions at all.
 swift run FridayProbe            # full report
 swift run FridayProbe --temp     # cheap: "<temp> <rpm>"
 swift run FridayProbe --disk     # what the cleaner would reclaim
-swift run FridayProbe --windows  # what the switcher can see
 swift run FridayProbe --audio    # per-app audio tap feasibility
 swift run FridayProbe --ocr FILE # Vision text recognition
 swift run FridayProbe --gain     # builds a real gain pipeline and measures its cost
