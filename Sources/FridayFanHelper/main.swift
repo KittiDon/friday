@@ -29,7 +29,10 @@ let socketPath: String = {
     return "/var/run/com.kirtan.friday.fan.sock"
 }()
 let statePath = "/var/db/com.kirtan.friday.fan-stock"
-let clientTimeoutSeconds: time_t = 120
+// Short, because the helper serves one client at a time: a connection that
+// goes quiet must not block every other client for minutes. Clients send a
+// command and disconnect, so this only ever bites a stalled one.
+let clientTimeoutSeconds: time_t = 10
 
 func log(_ message: String) {
     FileHandle.standardError.write(Data("friday-fan: \(message)\n".utf8))
@@ -249,6 +252,20 @@ func handle(_ line: String) -> String {
     }
 }
 
+// Revert to auto if nothing has been heard for a while, so a crashed or
+// quit Friday cannot leave the fan pinned indefinitely.
+let idleRevertSeconds: TimeInterval = 15 * 60
+var lastCommandAt = Date()
+
+let watchdog = DispatchSource.makeTimerSource(queue: .global())
+watchdog.schedule(deadline: .now() + 60, repeating: 60, leeway: .seconds(10))
+watchdog.setEventHandler {
+    guard appliedMode != .auto,
+          Date().timeIntervalSince(lastCommandAt) > idleRevertSeconds else { return }
+    releaseFloor("no contact for \(Int(idleRevertSeconds / 60)) minutes")
+}
+watchdog.resume()
+
 log("listening on \(socketPath)")
 
 while true {
@@ -280,6 +297,7 @@ while true {
             pending = String(pending[pending.index(after: newline)...])
 
             guard !line.isEmpty else { continue }
+            lastCommandAt = Date()
             var response = handle(line) + "\n"
             let written = response.withUTF8 { bytes in
                 write(client, bytes.baseAddress, bytes.count)
@@ -293,6 +311,8 @@ while true {
     }
 
     close(client)
-    // The floor belongs to the client that asked for it.
-    releaseFloor("client disconnected")
+    // Deliberately NOT released here. Tying the floor to a live connection made
+    // the daemon fragile — a half-open socket wedged the whole accept loop —
+    // and it buys little: max is the safe direction, so a floor that lingers is
+    // loud, never dangerous. The watchdog below reverts it instead.
 }

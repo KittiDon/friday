@@ -189,8 +189,14 @@ public final class FanClient: @unchecked Sendable {
             return nil
         }
 
-        return String(decoding: buffer[0..<count], as: UTF8.self)
+        let reply = String(decoding: buffer[0..<count], as: UTF8.self)
             .trimmingCharacters(in: .whitespacesAndNewlines)
+
+        // Close after each command rather than holding the socket open. The
+        // helper serves one client at a time, so a connection left open — or
+        // left half-open by an app restart — stops it serving anyone else.
+        dropConnectionLocked()
+        return reply
     }
 
     private func dropConnectionLocked() {
