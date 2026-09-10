@@ -44,6 +44,7 @@ public final class ClipboardHistory: ObservableObject {
 
     private let storeURL: URL
     private let imagesURL: URL
+    private let privacy: ClipboardPrivacy?
 
     /// The convention password managers use to say "do not record this".
     /// Both the modern and legacy spellings are honoured.
@@ -53,7 +54,8 @@ public final class ClipboardHistory: ObservableObject {
         .init("com.agilebits.onepassword")
     ]
 
-    public init() {
+    public init(privacy: ClipboardPrivacy? = nil) {
+        self.privacy = privacy
         lastChangeCount = pasteboard.changeCount
 
         let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
@@ -95,6 +97,10 @@ public final class ClipboardHistory: ObservableObject {
         guard !isConcealed else { return }
 
         capture()
+        // Cleaning a URL rewrites the pasteboard, so resynchronise afterwards
+        // or the next poll would treat our own edit as a fresh copy.
+        privacy?.noteCopy()
+        lastChangeCount = pasteboard.changeCount
     }
 
     private var isConcealed: Bool {

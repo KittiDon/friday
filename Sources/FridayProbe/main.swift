@@ -12,6 +12,36 @@ import CoreGraphics
 // `--temp` is a deliberately cheap path: it reads three known keys instead of
 // enumerating all 600-odd, so build scripts can poll it without adding load to
 // a machine that is already too warm.
+// `--cleanurl` checks tracker stripping, including the links that must be left
+// alone. Removing the wrong parameter silently breaks a URL, so the negative
+// cases matter more than the positive ones.
+if CommandLine.arguments.contains("--cleanurl") {
+    let cases: [(input: String, shouldChange: Bool, note: String)] = [
+        ("https://example.com/p?utm_source=news&utm_medium=email&id=42", true, "utm_* removed, id kept"),
+        ("https://shop.com/item?fbclid=ABC123", true, "fbclid removed, no query left"),
+        ("https://youtube.com/watch?v=dQw4w9WgXcQ", false, "video id must survive"),
+        ("https://google.com/search?q=swift+smc", false, "search query must survive"),
+        ("https://site.com/a?utm_campaign=x&gclid=y&page=3", true, "two trackers, page kept"),
+        ("https://plain.example.com/page", false, "nothing to do"),
+        ("not a url at all", false, "ignored"),
+        ("ftp://files.example.com/x?utm_source=a", false, "non-http left alone")
+    ]
+
+    var passed = 0
+    for item in cases {
+        let cleaned = CleanURL.clean(item.input)
+        let changed = cleaned != nil
+        let ok = changed == item.shouldChange
+        if ok { passed += 1 }
+        let mark = ok ? "\u{001B}[32m✓\u{001B}[0m" : "\u{001B}[31m✗\u{001B}[0m"
+        print("\(mark) \(item.note)")
+        print("    in:  \(item.input)")
+        if let cleaned { print("    out: \(cleaned)") }
+    }
+    print("\n\(passed)/\(cases.count) passed")
+    exit(passed == cases.count ? 0 : 1)
+}
+
 // `--alerts` drives the alert monitor with synthetic vitals, confirming each
 // rule fires, and shows the live input the runaway detector works from.
 if CommandLine.arguments.contains("--alerts") {

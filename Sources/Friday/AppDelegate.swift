@@ -22,12 +22,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let keepAwake = KeepAwake()
     private let settings = FridaySettings()
     private let alerts = AlertMonitor()
+    private let clipboardPrivacy = ClipboardPrivacy()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         let store = VitalsStore(settings: settings, alerts: alerts)
         self.store = store
 
-        let clipboard = ClipboardHistory()
+        let clipboard = ClipboardHistory(privacy: clipboardPrivacy)
         clipboard.start()
         self.clipboard = clipboard
 
@@ -198,7 +199,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             mixer: mixer,
             keepAwake: keepAwake,
             settings: settings,
-            alerts: alerts
+            alerts: alerts,
+            clipboardPrivacy: clipboardPrivacy
         ) { NSApp.terminate(nil) }
         popover = NSPopover()
         popover.contentViewController = NSHostingController(rootView: panel)

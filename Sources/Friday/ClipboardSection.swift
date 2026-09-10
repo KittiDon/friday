@@ -3,11 +3,12 @@ import FridayCore
 
 struct ClipboardSection: View {
     @ObservedObject var clipboard: ClipboardHistory
+    @ObservedObject var privacy: ClipboardPrivacy
     @State private var query = ""
 
     var body: some View {
         VStack(spacing: 8) {
-            hint
+            privacyCard
             searchField
             if filtered.isEmpty {
                 empty
@@ -17,10 +18,50 @@ struct ClipboardSection: View {
         }
     }
 
-    private var hint: some View {
-        Text("⌥⌘V pastes without formatting.")
-            .font(.system(size: 10))
-            .foregroundStyle(.tertiary)
+    private var privacyCard: some View {
+        Card {
+            SectionHeader(title: "Clipboard privacy", trailing: trackerBadge)
+            Toggle(isOn: $privacy.cleanURLsAutomatically) {
+                Text("Strip tracking from copied links").font(.system(size: 11))
+            }
+            .toggleStyle(.switch)
+            .controlSize(.mini)
+
+            Toggle(isOn: $privacy.autoClearEnabled) {
+                Text("Empty clipboard after a while").font(.system(size: 11))
+            }
+            .toggleStyle(.switch)
+            .controlSize(.mini)
+
+            if privacy.autoClearEnabled { delayPicker }
+
+            Toggle(isOn: $privacy.clearOnLock) {
+                Text("Empty when the screen locks").font(.system(size: 11))
+            }
+            .toggleStyle(.switch)
+            .controlSize(.mini)
+
+            Text("Clears the system clipboard only — your history here is kept. ⌥⌘V pastes without formatting.")
+                .font(.system(size: 10))
+                .foregroundStyle(.tertiary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private var delayPicker: some View {
+        Picker("", selection: $privacy.autoClearDelay) {
+            ForEach(ClipboardPrivacy.delayOptions, id: \.seconds) { option in
+                Text(option.label).tag(option.seconds)
+            }
+        }
+        .labelsHidden()
+        .controlSize(.mini)
+        .padding(.leading, 12)
+    }
+
+    private var trackerBadge: String? {
+        let count = privacy.pendingTrackerCount
+        return count > 0 ? "\(count) tracker\(count == 1 ? "" : "s") on clipboard" : nil
     }
 
     private var searchField: some View {

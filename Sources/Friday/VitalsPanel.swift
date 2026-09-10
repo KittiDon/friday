@@ -22,6 +22,7 @@ struct VitalsPanel: View {
     @ObservedObject var keepAwake: KeepAwake
     @ObservedObject var settings: FridaySettings
     @ObservedObject var alerts: AlertMonitor
+    @ObservedObject var clipboardPrivacy: ClipboardPrivacy
     var onQuit: () -> Void
 
     @State private var tab: PanelTab = .vitals
@@ -84,7 +85,7 @@ struct VitalsPanel: View {
         VStack(spacing: 8) {
             CaptureSection(capture: capture)
             SnippetsSection(snippets: snippets, accessibilityTrusted: store.accessibilityTrusted)
-            ClipboardSection(clipboard: clipboard)
+            ClipboardSection(clipboard: clipboard, privacy: clipboardPrivacy)
         }
     }
 
