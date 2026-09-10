@@ -409,7 +409,10 @@ if CommandLine.arguments.contains("--audio") {
     let tracked = AudioProcessList.current(playingOnly: false)
     let playing = tracked.filter(\.isPlaying)
     print("tracked processes: \(tracked.count), reporting playing: \(playing.count)")
-    for process in playing { print("  playing: \(process.name)") }
+    for process in tracked {
+        let mark = process.isPlaying ? "\u{001B}[32m♪\u{001B}[0m" : " "
+        print("  \(mark) \(process.name.padding(toLength: 22, withPad: " ", startingAt: 0)) \(process.bundleID)")
+    }
     print("")
 
     print("audio processes: \(count)")
