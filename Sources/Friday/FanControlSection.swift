@@ -13,7 +13,9 @@ struct FanControlSection: View {
     var body: some View {
         Card {
             SectionHeader(title: "Fan", trailing: rpmLabel)
-            if let status = store.fanControl {
+            if store.fanHelperOutdated {
+                outdated
+            } else if let status = store.fanControl {
                 modePicker(status)
                 meter(status)
                 explanation
@@ -81,6 +83,24 @@ struct FanControlSection: View {
             .font(.system(size: 10))
             .foregroundStyle(.tertiary)
             .fixedSize(horizontal: false, vertical: true)
+    }
+
+    /// The helper is installed separately, so it can lag behind the app. Saying
+    /// so plainly beats letting it look like a hardware fault.
+    private var outdated: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Text("Helper is out of date")
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(.orange)
+            Text("The installed helper was built before this version of Friday. Reinstall it:")
+                .font(.system(size: 10))
+                .foregroundStyle(.tertiary)
+                .fixedSize(horizontal: false, vertical: true)
+            Text("Tools/install-fan-helper.sh --force")
+                .font(.system(size: 9, design: .monospaced))
+                .foregroundStyle(.secondary)
+                .textSelection(.enabled)
+        }
     }
 
     private var unavailable: some View {

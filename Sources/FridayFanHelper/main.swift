@@ -201,6 +201,9 @@ func handle(_ line: String) -> String {
     case "PING":
         return "OK pong"
 
+    case "VERSION":
+        return "OK version=\(FanHelperProtocol.version)"
+
     case "STATUS":
         guard let status = fan.status() else { return "ERR no status" }
         let mode = isDryRun ? simulatedMode : status.mode

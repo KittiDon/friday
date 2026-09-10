@@ -139,6 +139,25 @@ public final class FanClient: @unchecked Sendable {
         )
     }
 
+    /// The installed helper's protocol version.
+    ///
+    /// A helper predating this command answers "ERR unknown command", which is
+    /// itself the answer: it is old. Returns nil when nothing replies at all.
+    public func version() -> Int? {
+        guard let reply = send("VERSION"), reply.hasPrefix("OK ") else { return nil }
+        for pair in reply.dropFirst(3).split(separator: " ") {
+            let halves = pair.split(separator: "=")
+            if halves.count == 2, halves[0] == "version" { return Int(halves[1]) }
+        }
+        return nil
+    }
+
+    /// True when the helper is installed but older than this build expects.
+    public func isOutdated() -> Bool {
+        guard isConnected || connect() else { return false }
+        return (version() ?? 0) < FanHelperProtocol.version
+    }
+
     @discardableResult
     public func setMode(_ mode: FanMode) -> Bool {
         send("MODE \(mode.rawValue)")?.hasPrefix("OK") ?? false

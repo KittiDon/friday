@@ -97,6 +97,33 @@ done
 
 if [ -S /var/run/com.kirtan.friday.fan.sock ]; then
     printf '%s✓%s Fan helper is running.\n' "$GREEN" "$RESET"
+
+    # A socket existing is not the same as a helper answering. The last install
+    # left a crashing binary behind a perfectly good socket file, so the
+    # protocol itself is exercised here before calling this a success.
+    REPLY=$(printf 'VERSION\nSTATUS\n' | python3 -c '
+import socket, sys
+s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+s.settimeout(5)
+try:
+    s.connect("/var/run/com.kirtan.friday.fan.sock")
+    out = []
+    for line in sys.stdin.read().splitlines():
+        s.sendall((line + "\n").encode())
+        out.append(s.recv(512).decode().strip())
+    print(" | ".join(out))
+except Exception as e:
+    print(f"FAILED: {e}")
+' 2>/dev/null)
+
+    if [[ "$REPLY" == OK* ]]; then
+        printf '%s✓%s Protocol check passed: %s\n' "$GREEN" "$RESET" "$REPLY"
+    else
+        printf '%s!%s Helper installed but not answering: %s\n' "$YELLOW" "$RESET" "${REPLY:-no reply}"
+        printf '  Check: sudo tail -20 /var/log/friday-fan-helper.log\n'
+        exit 1
+    fi
+
     printf '%s%s%s\n' "$DIM" "$(sudo tail -2 /var/log/friday-fan-helper.log 2>/dev/null)" "$RESET"
     printf '\nFan control now appears in Friday'"'"'s panel.\n'
     printf 'To remove it:  Tools/uninstall-fan-helper.sh\n'

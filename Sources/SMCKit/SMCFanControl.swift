@@ -113,3 +113,20 @@ public final class SMCFanController {
         try setMode(.auto)
     }
 }
+
+/// Shared contract between Friday and its fan helper.
+///
+/// The helper is installed separately and can therefore fall behind the app —
+/// which is exactly what happened once, with a binary predating a crash fix
+/// still running while the source had been correct for hours. The app could
+/// not tell, and the symptoms looked like a hardware problem rather than a
+/// stale install. So the helper now states its version and the app checks it.
+public enum FanHelperProtocol {
+    /// Bumped whenever the helper's behaviour or protocol changes in a way the
+    /// app depends on.
+    ///
+    /// 2 — MODE auto|max, VERSION command, survives a client hang-up mid-reply.
+    public static let version = 2
+
+    public static let socketPath = "/var/run/com.kirtan.friday.fan.sock"
+}

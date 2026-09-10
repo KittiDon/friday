@@ -70,6 +70,8 @@ public final class VitalsStore: ObservableObject {
     /// Live state of the privileged fan helper, when it is installed.
     @Published public private(set) var fanControl: FanControlStatus?
     @Published public private(set) var fanHelperInstalled = false
+    /// Installed, but built before this version of Friday.
+    @Published public private(set) var fanHelperOutdated = false
 
     public private(set) var cpuHistory = History(capacity: 60)
     public private(set) var temperatureHistory = History(capacity: 60)
@@ -147,9 +149,11 @@ public final class VitalsStore: ObservableObject {
         Task.detached(priority: .utility) { [weak self] in
             let installed = FanClient.isHelperInstalled
             let status = installed ? client.status() : nil
+            let outdated = installed ? client.isOutdated() : false
             guard let self else { return }
             await MainActor.run {
                 self.fanHelperInstalled = installed
+                self.fanHelperOutdated = outdated
                 self.fanControl = status
             }
         }
