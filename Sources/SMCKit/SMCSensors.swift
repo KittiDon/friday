@@ -42,6 +42,12 @@ public final class SMCSensorReader {
     private var temperatureKeys: [SMCKey] = []
     private var didDiscover = false
 
+    // Sampling once a second makes redundant SMC calls worth removing: each is
+    // an IOKit round trip, and these answers never change while running.
+    private var cpuTemperatureKey: String?
+    private var cachedFanCount: Int?
+    private var cachedFanLimits: [Int: (min: Double, max: Double)] = [:]
+
     public init(connection: SMCConnection) {
         self.smc = connection
     }
@@ -90,9 +96,19 @@ public final class SMCSensorReader {
     }
 
     /// A representative CPU temperature, preferring the die sensor over proximity.
+    ///
+    /// The winning key is remembered: walking the candidate list every tick
+    /// costs up to five SMC reads for a value one read can supply.
     public func cpuTemperature() -> Double? {
+        if let key = cpuTemperatureKey {
+            if let value = smc.value(key), Self.isPlausibleTemperature(value) { return value }
+            // The sensor stopped answering; fall through and pick again.
+            cpuTemperatureKey = nil
+        }
+
         for candidate in ["TC0D", "TC0E", "TC0F", "TCXC", "TC0P"] {
             if let value = smc.value(candidate), Self.isPlausibleTemperature(value) {
+                cpuTemperatureKey = candidate
                 return value
             }
         }
@@ -100,7 +116,9 @@ public final class SMCSensorReader {
     }
 
     public func fanCount() -> Int {
+        if let cachedFanCount { return cachedFanCount }
         guard let count = smc.value("FNum") else { return 0 }
+        cachedFanCount = Int(count)
         return Int(count)
     }
 
@@ -110,12 +128,27 @@ public final class SMCSensorReader {
 
     public func fan(at index: Int) -> SMCFan? {
         guard let actual = smc.value("F\(index)Ac") else { return nil }
+
+        // The ceiling is fixed in hardware. The floor can be moved by the fan
+        // helper, so it is re-read rather than cached — but the maximum is not.
+        let limits: (min: Double, max: Double)
+        if let cached = cachedFanLimits[index] {
+            limits = (smc.value("F\(index)Mn") ?? cached.min, cached.max)
+        } else {
+            let discovered = (
+                min: smc.value("F\(index)Mn") ?? 0,
+                max: smc.value("F\(index)Mx") ?? 0
+            )
+            cachedFanLimits[index] = discovered
+            limits = discovered
+        }
+
         return SMCFan(
             index: index,
             actualRPM: actual,
-            minimumRPM: smc.value("F\(index)Mn") ?? 0,
-            maximumRPM: smc.value("F\(index)Mx") ?? 0,
-            targetRPM: smc.value("F\(index)Tg")
+            minimumRPM: limits.min,
+            maximumRPM: limits.max,
+            targetRPM: nil
         )
     }
 

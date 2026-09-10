@@ -256,6 +256,13 @@ while true {
     var timeout = timeval(tv_sec: clientTimeoutSeconds, tv_usec: 0)
     setsockopt(client, SOL_SOCKET, SO_RCVTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
 
+    // The process ignores SIGPIPE already, but asking the kernel not to raise
+    // it for this socket means a write to a hung-up client fails locally with
+    // EPIPE rather than depending on signal disposition. A root daemon dying
+    // mid-reply is exactly the failure this had, and it restarts silently.
+    var noSignal: Int32 = 1
+    setsockopt(client, SOL_SOCKET, SO_NOSIGPIPE, &noSignal, socklen_t(MemoryLayout<Int32>.size))
+
     var buffer = [UInt8](repeating: 0, count: 512)
     var pending = ""
 
