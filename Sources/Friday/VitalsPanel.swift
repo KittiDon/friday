@@ -23,6 +23,7 @@ struct VitalsPanel: View {
     @ObservedObject var settings: FridaySettings
     @ObservedObject var alerts: AlertMonitor
     @ObservedObject var clipboardPrivacy: ClipboardPrivacy
+    @ObservedObject var speedTest: SpeedTest
     var onQuit: () -> Void
 
     @State private var tab: PanelTab = .vitals
@@ -98,7 +99,7 @@ struct VitalsPanel: View {
             CPUSection(store: store)
             MemorySection(store: store)
             BatterySection(store: store)
-            StorageSection(store: store)
+            StorageSection(store: store, speedTest: speedTest)
             SettingsSection(settings: settings)
         }
     }

@@ -12,6 +12,57 @@ import CoreGraphics
 // `--temp` is a deliberately cheap path: it reads three known keys instead of
 // enumerating all 600-odd, so build scripts can poll it without adding load to
 // a machine that is already too warm.
+// `--speed` runs the real connection test against Cloudflare's endpoints.
+if CommandLine.arguments.contains("--speed") {
+    // All three measurements return Mbps or ms, so this need not be generic —
+    // and a class cannot be nested inside a generic function anyway.
+    final class ResultBox: @unchecked Sendable {
+        var value: Double?
+        var error: Error?
+        var finished = false
+    }
+
+    func measure(_ label: String, _ work: @escaping () async throws -> Double) -> Double? {
+        let box = ResultBox()
+
+        Task.detached {
+            do { box.value = try await work() }
+            catch { box.error = error }
+            box.finished = true
+        }
+
+        // Spin the run loop rather than blocking on a semaphore. Blocking the
+        // main thread deadlocks anything the async work needs from it — the
+        // same mistake that hung the OCR probe.
+        let deadline = Date().addingTimeInterval(40)
+        while !box.finished && Date() < deadline {
+            RunLoop.current.run(mode: .default, before: Date().addingTimeInterval(0.05))
+        }
+
+        guard box.finished else {
+            print("  \(label): \u{001B}[31mtimed out\u{001B}[0m")
+            return nil
+        }
+        if let error = box.error {
+            print("  \(label): \u{001B}[31mfailed\u{001B}[0m — \(error.localizedDescription)")
+            return nil
+        }
+        return box.value
+    }
+
+    print("testing connection...\n")
+    if let latency = measure("latency", { try await SpeedTest.measureLatency() }) {
+        print(String(format: "  latency:  %.0f ms", latency))
+    }
+    if let down = measure("download", { try await SpeedTest.measureDownload() }) {
+        print(String(format: "  download: %.1f Mbps", down))
+    }
+    if let up = measure("upload", { try await SpeedTest.measureUpload() }) {
+        print(String(format: "  upload:   %.1f Mbps", up))
+    }
+    exit(0)
+}
+
 // `--cleanurl` checks tracker stripping, including the links that must be left
 // alone. Removing the wrong parameter silently breaks a URL, so the negative
 // cases matter more than the positive ones.

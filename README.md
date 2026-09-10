@@ -12,7 +12,8 @@ No accounts, no telemetry, no network. Everything runs locally.
 
 ## What it does
 
-**Vitals** — CPU load per core, memory pressure, swap, disk, network rates, and live
+**Vitals** — CPU load per core, memory pressure, swap, disk, network rates with a
+built-in connection test, and live
 SMC temperatures. Sensors are discovered by enumerating the SMC at runtime rather
 than from a per-model table, so this works on any Intel Mac. Battery health, cycle
 count and live wattage read straight from the battery controller.
@@ -109,6 +110,8 @@ swift run FridayProbe --audio    # per-app audio tap feasibility
 swift run FridayProbe --ocr FILE # Vision text recognition
 swift run FridayProbe --gain     # builds a real gain pipeline and measures its cost
 swift run FridayProbe --alerts   # drives every alert rule and shows detector input
+swift run FridayProbe --cleanurl # tracker-stripping test suite, both directions
+swift run FridayProbe --speed    # real connection test
 ```
 
 ## Licence

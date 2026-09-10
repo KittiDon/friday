@@ -23,6 +23,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let settings = FridaySettings()
     private let alerts = AlertMonitor()
     private let clipboardPrivacy = ClipboardPrivacy()
+    private let speedTest = SpeedTest()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         let store = VitalsStore(settings: settings, alerts: alerts)
@@ -200,7 +201,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             keepAwake: keepAwake,
             settings: settings,
             alerts: alerts,
-            clipboardPrivacy: clipboardPrivacy
+            clipboardPrivacy: clipboardPrivacy,
+            speedTest: speedTest
         ) { NSApp.terminate(nil) }
         popover = NSPopover()
         popover.contentViewController = NSHostingController(rootView: panel)

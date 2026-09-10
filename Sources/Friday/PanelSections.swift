@@ -220,13 +220,61 @@ struct BatterySection: View {
 
 struct StorageSection: View {
     let store: VitalsStore
+    @ObservedObject var speedTest: SpeedTest
 
     var body: some View {
         Card {
             SectionHeader(title: "Disk & Network")
             disk
             network
+            speed
         }
+    }
+
+    /// The connection test lives beside the live rates it complements.
+    @ViewBuilder
+    private var speed: some View {
+        Divider().padding(.vertical, 1)
+        if speedTest.isRunning {
+            HStack(spacing: 6) {
+                ProgressView().controlSize(.small)
+                Text(speedTest.phase.label)
+                    .font(.system(size: 10))
+                    .foregroundStyle(.secondary)
+                Spacer()
+                Button("Cancel") { speedTest.cancel() }
+                    .buttonStyle(.plain)
+                    .font(.system(size: 10))
+                    .foregroundStyle(.secondary)
+            }
+        } else {
+            speedResults
+        }
+    }
+
+    @ViewBuilder
+    private var speedResults: some View {
+        if let down = speedTest.downloadMbps {
+            StatRow(label: "Download", value: String(format: "%.1f Mbps", down))
+        }
+        if let up = speedTest.uploadMbps {
+            StatRow(label: "Upload", value: String(format: "%.1f Mbps", up))
+        }
+        if let latency = speedTest.latencyMs {
+            StatRow(label: "Latency", value: String(format: "%.0f ms", latency))
+        }
+        if let error = speedTest.error {
+            Text(error)
+                .font(.system(size: 10))
+                .foregroundStyle(.orange)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        Button(speedTest.downloadMbps == nil ? "Test connection" : "Test again") {
+            speedTest.run()
+        }
+        .buttonStyle(.plain)
+        .font(.system(size: 10, weight: .medium))
+        .foregroundStyle(Color.accentColor)
     }
 
     @ViewBuilder
