@@ -12,6 +12,59 @@ import CoreGraphics
 // `--temp` is a deliberately cheap path: it reads three known keys instead of
 // enumerating all 600-odd, so build scripts can poll it without adding load to
 // a machine that is already too warm.
+// `--alerts` drives the alert monitor with synthetic vitals, confirming each
+// rule fires, and shows the live input the runaway detector works from.
+if CommandLine.arguments.contains("--alerts") {
+    // Top-level probe code runs on the main thread, so this is a statement of
+    // fact rather than a workaround — and unlike a semaphore it cannot deadlock.
+    MainActor.assumeIsolated {
+        let settings = FridaySettings()
+        let monitor = AlertMonitor()
+
+        @MainActor func check(_ label: String, _ build: (inout Vitals) -> Void) {
+            var vitals = Vitals()
+            build(&vitals)
+            monitor.evaluate(vitals: vitals, settings: settings)
+            let fired = monitor.alerts.filter { !$0.id.hasPrefix("runaway") }
+            let mark = fired.isEmpty ? "\u{001B}[31mno alert\u{001B}[0m" : "\u{001B}[32m\(fired[0].title)\u{001B}[0m"
+            print("  \(label.padding(toLength: 26, withPad: " ", startingAt: 0)) \(mark)")
+            for alert in fired { print("      \(alert.detail)") }
+        }
+
+        print("thresholds: \(Int(settings.temperatureThreshold)) C, \(Int(settings.lowDiskThreshold)) GB free\n")
+        print("rule checks:")
+        check("hot CPU (99 C)") { $0.cpuTemperature = 99 }
+        check("normal CPU (70 C)") { $0.cpuTemperature = 70 }
+        check("memory pressure warning") {
+            $0.memory = MemorySample(
+                total: 8_000_000_000, active: 4_000_000_000, inactive: 0,
+                wired: 2_000_000_000, compressed: 1_000_000_000, free: 100_000_000,
+                swapUsed: 3_000_000_000, swapTotal: 4_000_000_000, pressure: .warning
+            )
+        }
+        check("low disk (3 GB free)") {
+            $0.disk = DiskSample(total: 112_000_000_000, available: 3_000_000_000)
+        }
+        check("low battery (6%)") {
+            $0.battery = BatterySample(
+                charge: 0.06, isCharging: false, isPluggedIn: false, cycleCount: 366,
+                designCapacity: 7150, currentMaxCapacity: 6281, temperature: 31,
+                voltage: 7.8, amperage: -2.0, timeRemaining: 480
+            )
+        }
+
+        print("\nlive process sample (runaway detector input):")
+        for sample in AlertMonitor.topProcesses().prefix(5) {
+            // %s expects a C string; a Swift String there reads garbage and crashes.
+            let cpu = String(format: "%6.1f%%", sample.cpu)
+            let elapsed = sample.elapsed.padding(toLength: 12, withPad: " ", startingAt: 0)
+            print("  \(cpu)  \(elapsed)  \(sample.name)")
+        }
+        print("\n  a process needs >35% for 5 consecutive minute-scans to be flagged")
+    }
+    exit(0)
+}
+
 // `--gain` builds a real gain pipeline on a live audio process and measures
 // what it costs. Creating a tap proves the API works; this proves the mixer is
 // actually usable on a 1.6 GHz dual-core, which is a different question.

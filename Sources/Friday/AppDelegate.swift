@@ -20,9 +20,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let mixer = AudioMixer()
     private let switcherController = SwitcherController()
     private let keepAwake = KeepAwake()
+    private let settings = FridaySettings()
+    private let alerts = AlertMonitor()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        let store = VitalsStore()
+        let store = VitalsStore(settings: settings, alerts: alerts)
         self.store = store
 
         let clipboard = ClipboardHistory()
@@ -45,6 +47,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         snippets.start()
         registerSwitcherShortcut()
         registerPastePlainShortcut()
+        alerts.$alerts
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _ in
+                MainActor.assumeIsolated { self?.updateReadout() }
+            }
+            .store(in: &cancellables)
+
+        settings.$readout
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _ in
+                MainActor.assumeIsolated { self?.updateReadout() }
+            }
+            .store(in: &cancellables)
+
         updateReadout()
         FileHandle.standardError.write(Data("Friday: ready\n".utf8))
     }
@@ -114,28 +130,43 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         button.sendAction(on: [.leftMouseUp, .rightMouseUp])
     }
 
-    /// Draws the compact readout: CPU load, then temperature tinted by how hot it is.
+    /// Draws the compact readout from whatever the user asked to see.
     private func updateReadout() {
         guard let button = statusItem?.button, let store else { return }
 
         let text = NSMutableAttributedString()
         let font = NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .medium)
 
-        if let busy = store.vitals.cpu?.total.busy {
+        func append(_ string: String, colour: NSColor = .labelColor) {
+            if text.length > 0 {
+                text.append(NSAttributedString(string: " ", attributes: [.font: font]))
+            }
             text.append(NSAttributedString(
-                string: String(format: "%.0f%%", busy * 100),
-                attributes: [.font: font, .foregroundColor: NSColor.labelColor]
+                string: string,
+                attributes: [.font: font, .foregroundColor: colour]
             ))
         }
 
-        if let temperature = store.vitals.cpuTemperature {
-            if text.length > 0 {
-                text.append(NSAttributedString(string: "  ", attributes: [.font: font]))
-            }
-            text.append(NSAttributedString(
-                string: String(format: "%.0f°", temperature),
-                attributes: [.font: font, .foregroundColor: readoutColor(store.thermalStatus)]
-            ))
+        // An active alert takes precedence over everything else in the bar.
+        if let severity = alerts.highestSeverity {
+            append("⚠", colour: severity == .serious ? .systemRed : .systemOrange)
+        }
+
+        let wanted = settings.readout
+        if wanted.contains(.cpu), let busy = store.vitals.cpu?.total.busy {
+            append(String(format: "%.0f%%", busy * 100))
+        }
+        if wanted.contains(.temperature), let temperature = store.vitals.cpuTemperature {
+            append(String(format: "%.0f°", temperature), colour: readoutColor(store.thermalStatus))
+        }
+        if wanted.contains(.memory), let memory = store.vitals.memory {
+            append(String(format: "%.0f%%m", memory.usedFraction * 100))
+        }
+        if wanted.contains(.fan), let fan = store.vitals.fans.first {
+            append(String(format: "%.0frpm", fan.actualRPM))
+        }
+        if wanted.contains(.battery), let battery = store.vitals.battery {
+            append(String(format: "%.0f%%b", battery.charge * 100))
         }
 
         if text.length == 0 {
@@ -165,7 +196,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             snippets: snippets,
             capture: capture,
             mixer: mixer,
-            keepAwake: keepAwake
+            keepAwake: keepAwake,
+            settings: settings,
+            alerts: alerts
         ) { NSApp.terminate(nil) }
         popover = NSPopover()
         popover.contentViewController = NSHostingController(rootView: panel)

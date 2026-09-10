@@ -38,6 +38,12 @@ real pipeline — tap, private aggregate device, and an IOProc that scales the a
 which measures **0.40 % of one core** per adjusted app in a release build. Returning a
 slider to 100% tears the pipeline down again.
 
+**Alerts** — warns on sustained heat, memory pressure, low disk and low battery, and
+detects *stuck processes*: anything holding more than 35 % of the CPU for five
+consecutive minutes. That last one exists because of a real incident on this machine —
+a wedged `corespeechd` held 57 % of the CPU for twenty-nine hours, sat the Mac at
+98–104 °C, and nothing in macOS surfaced it. Restarting it dropped the machine 22 °C.
+
 **Quick tools** — keep awake on a power assertion, plus one-click toggles for
 appearance, hidden files, Trash, screen lock, display sleep, ejecting disks, and
 restarting Finder or the Dock. ⌥⌘V pastes without formatting and puts the rich
@@ -85,6 +91,9 @@ Accessibility on every rebuild.
 | Screen Recording | Window *titles* in the switcher | Switcher lists apps, not windows |
 | System Audio | Per-app volume and mute | Audio control fails |
 
+Settings live in the panel: what the menu bar shows, alert thresholds, stuck-process
+detection, and start-at-login.
+
 Vitals, thermals and disk tools need no permissions at all.
 
 ## Diagnostics
@@ -99,6 +108,7 @@ swift run FridayProbe --windows  # what the switcher can see
 swift run FridayProbe --audio    # per-app audio tap feasibility
 swift run FridayProbe --ocr FILE # Vision text recognition
 swift run FridayProbe --gain     # builds a real gain pipeline and measures its cost
+swift run FridayProbe --alerts   # drives every alert rule and shows detector input
 ```
 
 ## Licence

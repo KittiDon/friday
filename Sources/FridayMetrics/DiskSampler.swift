@@ -4,6 +4,11 @@ public struct DiskSample: Sendable {
     public let total: UInt64
     public let available: UInt64
 
+    public init(total: UInt64, available: UInt64) {
+        self.total = total
+        self.available = available
+    }
+
     public var used: UInt64 { total > available ? total - available : 0 }
 
     public var usedFraction: Double {

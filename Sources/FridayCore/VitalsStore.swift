@@ -92,11 +92,16 @@ public final class VitalsStore: ObservableObject {
     private let fanClient = FanClient()
     private var scheduler: Scheduler?
 
+    private let settings: FridaySettings
+    private let alertMonitor: AlertMonitor
+
     /// Disk and battery health change slowly; sampling them every second is waste.
     private var slowTickCounter = 0
     private static let slowTickInterval = 10
 
-    public init() {
+    public init(settings: FridaySettings, alerts: AlertMonitor) {
+        self.settings = settings
+        self.alertMonitor = alerts
         connectSMC()
         let scheduler = Scheduler { [weak self] in
             Task { @MainActor in self?.refresh() }
@@ -235,5 +240,6 @@ public final class VitalsStore: ObservableObject {
         if let used = next.memory?.usedFraction { memoryHistory.append(used) }
 
         vitals = next
+        alertMonitor.evaluate(vitals: next, settings: settings)
     }
 }

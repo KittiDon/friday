@@ -26,6 +26,22 @@ public struct MemorySample: Sendable {
     public let swapTotal: UInt64
     public let pressure: MemoryPressure
 
+    public init(
+        total: UInt64, active: UInt64, inactive: UInt64, wired: UInt64,
+        compressed: UInt64, free: UInt64, swapUsed: UInt64, swapTotal: UInt64,
+        pressure: MemoryPressure
+    ) {
+        self.total = total
+        self.active = active
+        self.inactive = inactive
+        self.wired = wired
+        self.compressed = compressed
+        self.free = free
+        self.swapUsed = swapUsed
+        self.swapTotal = swapTotal
+        self.pressure = pressure
+    }
+
     /// What Activity Monitor calls "Memory Used": app memory, wired and compressed.
     public var used: UInt64 { active + wired + compressed }
 

@@ -14,6 +14,23 @@ public struct BatterySample: Sendable {
     public let amperage: Double?         // A, negative while discharging
     public let timeRemaining: TimeInterval?
 
+    public init(
+        charge: Double, isCharging: Bool, isPluggedIn: Bool, cycleCount: Int,
+        designCapacity: Int, currentMaxCapacity: Int, temperature: Double?,
+        voltage: Double?, amperage: Double?, timeRemaining: TimeInterval?
+    ) {
+        self.charge = charge
+        self.isCharging = isCharging
+        self.isPluggedIn = isPluggedIn
+        self.cycleCount = cycleCount
+        self.designCapacity = designCapacity
+        self.currentMaxCapacity = currentMaxCapacity
+        self.temperature = temperature
+        self.voltage = voltage
+        self.amperage = amperage
+        self.timeRemaining = timeRemaining
+    }
+
     /// Capacity the battery can still hold, against what it shipped with.
     public var health: Double {
         guard designCapacity > 0 else { return 0 }
