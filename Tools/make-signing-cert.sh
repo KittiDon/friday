@@ -15,6 +15,15 @@
 set -uo pipefail
 
 NAME="Friday Local Signing"
+
+# Apple's own LibreSSL, not whatever is first in PATH.
+#
+# A Homebrew OpenSSL 3 writes PKCS#12 files that Apple's `security import`
+# cannot verify — it fails with "MAC verification failed (wrong password?)"
+# regardless of the password. LibreSSL ships with macOS and always works, so
+# the path is pinned rather than left to PATH order.
+OPENSSL=/usr/bin/openssl
+[ -x "$OPENSSL" ] || OPENSSL=$(command -v openssl)
 # Apple's `security import` cannot verify the MAC on a passwordless PKCS#12 —
 # it fails with "MAC verification failed (wrong password?)" regardless of which
 # openssl produced the file. The password only protects a temporary file that
@@ -57,15 +66,15 @@ extendedKeyUsage       = critical,codeSigning
 subjectKeyIdentifier   = hash
 CONF
 
-printf '%s1/4%s generating key and certificate\n' "$DIM" "$RESET"
-openssl req -x509 -newkey rsa:2048 -nodes \
+printf '%s1/4%s generating key and certificate  %s(%s)%s\n' "$DIM" "$RESET" "$DIM" "$($OPENSSL version | cut -d" " -f1-2)" "$RESET"
+"$OPENSSL" req -x509 -newkey rsa:2048 -nodes \
     -keyout "$WORK/key.pem" -out "$WORK/cert.pem" \
     -days 3650 -config "$WORK/openssl.cnf" >/dev/null 2>&1 \
     || fail "openssl could not generate the certificate"
 [ -s "$WORK/cert.pem" ] || fail "certificate was not written"
 
 printf '%s2/4%s packaging as PKCS#12\n' "$DIM" "$RESET"
-openssl pkcs12 -export \
+"$OPENSSL" pkcs12 -export \
     -inkey "$WORK/key.pem" -in "$WORK/cert.pem" \
     -out "$WORK/identity.p12" -passout "pass:${P12_PASSWORD}" \
     -name "$NAME" >/dev/null 2>&1 \
