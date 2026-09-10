@@ -4,6 +4,7 @@ import FridayMetrics
 import FridayCore
 import CoreAudio
 import CoreGraphics
+import AppKit
 
 // A command line harness for everything Friday reads from the hardware.
 // It exists so each sampler can be checked against the system's own tools
@@ -12,6 +13,47 @@ import CoreGraphics
 // `--temp` is a deliberately cheap path: it reads three known keys instead of
 // enumerating all 600-odd, so build scripts can poll it without adding load to
 // a machine that is already too warm.
+// `--fan` reports what the fan controller sees and which mode it derives, plus
+// whether the menu bar glyphs actually resolve on this macOS.
+if CommandLine.arguments.contains("--fan") {
+    let smc = SMCConnection()
+    guard (try? smc.open()) != nil else {
+        print("SMC unavailable")
+        exit(1)
+    }
+    defer { smc.close() }
+
+    guard let controller = SMCFanController(connection: smc, index: 0) else {
+        print("no controllable fan")
+        exit(1)
+    }
+
+    print("fan hardware:")
+    print(String(format: "  stock minimum: %.0f RPM", controller.stockMinimum))
+    print(String(format: "  maximum:       %.0f RPM", controller.maximum))
+    if let status = controller.status() {
+        print(String(format: "  actual:        %.0f RPM", status.actualRPM))
+        print(String(format: "  current floor: %.0f RPM", status.currentFloor))
+        print("  derived mode:  \u{001B}[1m\(status.mode.title)\u{001B}[0m — \(status.mode.detail)")
+    }
+
+    print("\nwhat each mode would write to F0Mn:")
+    for mode in FanMode.allCases {
+        let value = mode == .max ? controller.maximum : controller.stockMinimum
+        print(String(format: "  %-5@ -> %.0f RPM", mode.title as NSString, value))
+    }
+
+    print("\nmenu bar glyphs:")
+    for name in ["fan", "fan.fill", "wind"] {
+        let exists = NSImage(systemSymbolName: name, accessibilityDescription: nil) != nil
+        let mark = exists ? "\u{001B}[32m✓\u{001B}[0m" : "\u{001B}[31m✗\u{001B}[0m"
+        print("  \(mark) \(name)")
+    }
+
+    print("\nhelper: \(FanClient.isHelperInstalled ? "installed" : "not installed — modes cannot be applied")")
+    exit(0)
+}
+
 // `--speed` runs the real connection test against Cloudflare's endpoints.
 if CommandLine.arguments.contains("--speed") {
     // All three measurements return Mbps or ms, so this need not be generic —

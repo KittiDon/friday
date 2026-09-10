@@ -56,6 +56,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
             .store(in: &cancellables)
 
+        store.$fanControl
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _ in
+                MainActor.assumeIsolated { self?.updateReadout() }
+            }
+            .store(in: &cancellables)
+
         settings.$readout
             .receive(on: RunLoop.main)
             .sink { [weak self] _ in
@@ -132,9 +139,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         button.sendAction(on: [.leftMouseUp, .rightMouseUp])
     }
 
-    /// Draws the compact readout from whatever the user asked to see.
+    /// Draws the menu bar item: a fan-mode glyph, then whatever readout the
+    /// user asked for. Temperature alone by default — the bar should say one
+    /// thing well rather than five things badly.
     private func updateReadout() {
         guard let button = statusItem?.button, let store else { return }
+
+        updateFanGlyph(on: button)
 
         let text = NSMutableAttributedString()
         let font = NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .medium)
@@ -171,10 +182,43 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             append(String(format: "%.0f%%b", battery.charge * 100))
         }
 
-        if text.length == 0 {
+        if text.length == 0 && button.image == nil {
             text.append(NSAttributedString(string: "Friday", attributes: [.font: font]))
         }
         button.attributedTitle = text
+    }
+
+    /// A fan glyph showing the current mode: outline for auto, filled and
+    /// orange when held at full speed. Shown only when the helper is installed,
+    /// since without it there is no mode to report.
+    private func updateFanGlyph(on button: NSStatusBarButton) {
+        guard let store, store.fanControl != nil else {
+            button.image = nil
+            return
+        }
+
+        let mode = store.fanMode
+        let isMax = mode == .max
+        var configuration = NSImage.SymbolConfiguration(
+            pointSize: 11,
+            weight: isMax ? .semibold : .regular
+        )
+        if isMax {
+            configuration = configuration.applying(
+                NSImage.SymbolConfiguration(paletteColors: [.systemOrange])
+            )
+        }
+
+        // "fan" arrived with SF Symbols 4; "wind" is the fallback on anything older.
+        let name = isMax ? "fan.fill" : "fan"
+        let description = "Fan \(mode.title)"
+        let image = NSImage(systemSymbolName: name, accessibilityDescription: description)
+            ?? NSImage(systemSymbolName: "wind", accessibilityDescription: description)
+
+        button.image = image?.withSymbolConfiguration(configuration)
+        // A palette-coloured symbol must not be templated, or the tint is lost.
+        button.image?.isTemplate = !isMax
+        button.imagePosition = .imageLeading
     }
 
     /// Stay neutral until the machine is actually warm — a permanently coloured

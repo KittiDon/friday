@@ -13,7 +13,8 @@ public struct MenuBarReadout: OptionSet, Sendable, Codable, Hashable {
     public static let fan         = MenuBarReadout(rawValue: 1 << 3)
     public static let battery     = MenuBarReadout(rawValue: 1 << 4)
 
-    public static let `default`: MenuBarReadout = [.cpu, .temperature]
+    /// Temperature alone. The bar should say one thing well.
+    public static let `default`: MenuBarReadout = [.temperature]
 
     public static let all: [(item: MenuBarReadout, label: String)] = [
         (.cpu, "CPU"),

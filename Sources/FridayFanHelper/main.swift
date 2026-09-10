@@ -75,12 +75,12 @@ recordStock(fan.stockMinimum)
 log("ready — fan floor \(Int(fan.stockMinimum)) RPM, ceiling \(Int(fan.maximum)) RPM")
 
 func releaseFloor(_ reason: String) {
-    guard let status = fan.status(), status.isModified else { return }
+    guard let status = fan.status(), status.mode != .auto else { return }
     do {
         try fan.restoreStock()
-        log("floor released (\(reason))")
+        log("returned to auto (\(reason))")
     } catch {
-        log("FAILED to release floor: \(error)")
+        log("FAILED to return to auto: \(error)")
     }
 }
 
@@ -161,19 +161,19 @@ func handle(_ line: String) -> String {
     case "STATUS":
         guard let status = fan.status() else { return "ERR no status" }
         return String(
-            format: "OK actual=%.0f floor=%.0f stock=%.0f max=%.0f modified=%@",
+            format: "OK actual=%.0f floor=%.0f stock=%.0f max=%.0f mode=%@",
             status.actualRPM, status.currentFloor, status.stockMinimum,
-            status.maximum, status.isModified ? "1" : "0"
+            status.maximum, status.mode.rawValue
         )
 
-    case "FLOOR":
-        guard parts.count == 2, let requested = Double(parts[1]), requested.isFinite else {
-            return "ERR usage: FLOOR <rpm>"
+    case "MODE":
+        guard parts.count == 2, let mode = FanMode(rawValue: parts[1].lowercased()) else {
+            return "ERR usage: MODE auto|max"
         }
         do {
-            let applied = try fan.setFloor(requested)
-            log("floor set to \(Int(applied)) RPM (requested \(Int(requested)))")
-            return String(format: "OK floor=%.0f", applied)
+            try fan.setMode(mode)
+            log("mode set to \(mode.rawValue)")
+            return "OK mode=\(mode.rawValue)"
         } catch {
             return "ERR \(error)"
         }
@@ -181,8 +181,8 @@ func handle(_ line: String) -> String {
     case "RESET":
         do {
             try fan.restoreStock()
-            log("floor reset to stock")
-            return String(format: "OK floor=%.0f", fan.stockMinimum)
+            log("mode reset to auto")
+            return "OK mode=auto"
         } catch {
             return "ERR \(error)"
         }

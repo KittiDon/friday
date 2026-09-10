@@ -191,27 +191,19 @@ public final class VitalsStore: ObservableObject {
         }
     }
 
-    /// Raises the fan's minimum speed. The SMC stays free to go faster.
-    public func setFanFloor(_ rpm: Double) {
+    /// Switches the fan between the Mac's own curve and full speed.
+    public func setFanMode(_ mode: FanMode) {
         let client = fanClient
         Task.detached(priority: .userInitiated) { [weak self] in
-            _ = client.setFloor(rpm)
+            _ = client.setMode(mode)
             let status = client.status()
             guard let self else { return }
             await MainActor.run { self.fanControl = status }
         }
     }
 
-    /// Hands the fan back to its stock curve.
-    public func resetFanFloor() {
-        let client = fanClient
-        Task.detached(priority: .userInitiated) { [weak self] in
-            _ = client.reset()
-            let status = client.status()
-            guard let self else { return }
-            await MainActor.run { self.fanControl = status }
-        }
-    }
+    /// Current mode, or `.auto` when the helper is not installed.
+    public var fanMode: FanMode { fanControl?.mode ?? .auto }
 
     private func refresh() {
         var next = vitals

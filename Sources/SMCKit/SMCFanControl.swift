@@ -1,15 +1,38 @@
 import Foundation
 
-/// Raises a fan's *minimum* speed, and nothing else.
+/// What the fan should be doing.
+public enum FanMode: String, Sendable, CaseIterable {
+    /// The Mac's own thermal curve, with the factory minimum restored.
+    case auto
+    /// Held at full speed.
+    case max
+
+    public var title: String {
+        switch self {
+        case .auto: return "Auto"
+        case .max: return "Max"
+        }
+    }
+
+    public var detail: String {
+        switch self {
+        case .auto: return "The Mac decides, as it normally would."
+        case .max: return "Fan held at full speed. Loud, but cool."
+        }
+    }
+}
+
+/// Controls a fan by moving its *minimum* speed, and nothing else.
 ///
-/// The deliberate design constraint: Friday writes `F0Mn` and never touches
-/// `FS!` (the manual-override bitmask) or `F0Tg` (the target). That means the
-/// SMC keeps its own thermal curve and remains free to spin the fan *faster*
-/// than asked at any moment — Friday can only stop it idling too low.
+/// Both modes are expressed through `F0Mn`. `FS!` — the manual-override
+/// bitmask — is never written, so the SMC keeps its own thermal curve and
+/// remains free to spin the fan faster than asked at any moment.
 ///
-/// Seizing manual control is the one way software can genuinely overheat a Mac,
-/// by holding the fan slow while the chip cooks. That capability is not
-/// implemented here, on purpose.
+/// That constraint is what makes this safe. Holding a fan *low* while the chip
+/// heats is the one way software can genuinely cook a Mac, and raising a floor
+/// cannot do it: `auto` restores the factory minimum, and `max` raises the
+/// minimum to the hardware's own ceiling. Neither can ever slow the fan below
+/// what the Mac wants.
 public final class SMCFanController {
     private let smc: SMCConnection
     private let index: Int
@@ -23,13 +46,12 @@ public final class SMCFanController {
         public let currentFloor: Double
         public let stockMinimum: Double
         public let maximum: Double
-        public var isModified: Bool { currentFloor > stockMinimum + 1 }
+        public let mode: FanMode
     }
 
-    /// - Parameter stockMinimum: the factory floor, when it is already known
-    ///   from a previous run. Passing it matters because `F0Mn` persists until
-    ///   reboot, so re-reading it after a crash would mistake Friday's own
-    ///   value for the hardware default and never restore properly.
+    /// - Parameter stockMinimum: the factory floor, when already known from a
+    ///   previous run. `F0Mn` persists until reboot, so re-reading it after an
+    ///   unclean exit would mistake Friday's own value for the hardware default.
     public init?(connection: SMCConnection, index: Int = 0, stockMinimum: Double? = nil) {
         guard let currentMin = connection.value("F\(index)Mn"),
               let max = connection.value("F\(index)Mx"),
@@ -38,17 +60,30 @@ public final class SMCFanController {
         self.smc = connection
         self.index = index
         self.maximum = max
-        self.stockMinimum = stockMinimum ?? currentMin
+
+        // A remembered value wins. Failing that, a current reading already at
+        // the ceiling cannot be the factory minimum — that is Friday's own max
+        // mode surviving a crash — so fall back to the lowest sane value rather
+        // than memorising the ceiling and never restoring.
+        if let stockMinimum {
+            self.stockMinimum = stockMinimum
+        } else if currentMin >= max - 50 {
+            self.stockMinimum = min(1200, max / 2)
+        } else {
+            self.stockMinimum = currentMin
+        }
     }
 
     private var minimumKey: SMCKey? { SMCKey("F\(index)Mn") }
 
-    public func currentFloor() -> Double? {
-        smc.value("F\(index)Mn")
-    }
+    public func currentFloor() -> Double? { smc.value("F\(index)Mn") }
+    public func actualRPM() -> Double? { smc.value("F\(index)Ac") }
 
-    public func actualRPM() -> Double? {
-        smc.value("F\(index)Ac")
+    /// Derived from the floor rather than remembered, so it stays right even if
+    /// something else changed the key behind our back.
+    public func currentMode() -> FanMode {
+        guard let floor = currentFloor() else { return .auto }
+        return floor >= maximum - 50 ? .max : .auto
     }
 
     public func status() -> Status? {
@@ -57,29 +92,24 @@ public final class SMCFanController {
             actualRPM: actual,
             currentFloor: floor,
             stockMinimum: stockMinimum,
-            maximum: maximum
+            maximum: maximum,
+            mode: currentMode()
         )
     }
 
-    /// Clamps a requested floor into the range the hardware itself reports.
-    public func clamp(_ rpm: Double) -> Double {
-        min(max(rpm, stockMinimum), maximum)
-    }
-
-    /// Sets the floor. Returns the value actually applied after clamping.
-    ///
-    /// Requires root.
-    @discardableResult
-    public func setFloor(_ rpm: Double) throws -> Double {
+    /// Applies a mode. Requires root.
+    public func setMode(_ mode: FanMode) throws {
         guard let key = minimumKey else { throw SMCError.notConnected }
-        let target = clamp(rpm)
-        try smc.writeValue(key, value: target)
-        return target
+        switch mode {
+        case .auto:
+            try smc.writeValue(key, value: stockMinimum)
+        case .max:
+            try smc.writeValue(key, value: maximum)
+        }
     }
 
     /// Puts the fan back exactly as the hardware shipped it.
     public func restoreStock() throws {
-        guard let key = minimumKey else { throw SMCError.notConnected }
-        try smc.writeValue(key, value: stockMinimum)
+        try setMode(.auto)
     }
 }

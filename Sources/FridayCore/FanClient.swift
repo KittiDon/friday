@@ -1,12 +1,20 @@
 import Foundation
 import Darwin
+import SMCKit
 
 public struct FanControlStatus: Sendable, Equatable {
     public let actualRPM: Double
     public let currentFloor: Double
     public let stockMinimum: Double
     public let maximum: Double
-    public let isModified: Bool
+    public let mode: FanMode
+
+    /// How hard the fan is working, for the meter.
+    public var loadFraction: Double {
+        let span = maximum - stockMinimum
+        guard span > 0 else { return 0 }
+        return min(max((actualRPM - stockMinimum) / span, 0), 1)
+    }
 }
 
 /// Talks to the privileged fan helper over its Unix socket.
@@ -96,9 +104,15 @@ public final class FanClient: @unchecked Sendable {
         guard let reply = send("STATUS"), reply.hasPrefix("OK ") else { return nil }
 
         var fields: [String: Double] = [:]
+        var mode: FanMode = .auto
         for pair in reply.dropFirst(3).split(separator: " ") {
             let halves = pair.split(separator: "=")
-            guard halves.count == 2, let value = Double(halves[1]) else { continue }
+            guard halves.count == 2 else { continue }
+            if halves[0] == "mode" {
+                mode = FanMode(rawValue: String(halves[1])) ?? .auto
+                continue
+            }
+            guard let value = Double(halves[1]) else { continue }
             fields[String(halves[0])] = value
         }
 
@@ -110,13 +124,13 @@ public final class FanClient: @unchecked Sendable {
             currentFloor: floor,
             stockMinimum: stock,
             maximum: max,
-            isModified: (fields["modified"] ?? 0) > 0
+            mode: mode
         )
     }
 
     @discardableResult
-    public func setFloor(_ rpm: Double) -> Bool {
-        send("FLOOR \(Int(rpm.rounded()))")?.hasPrefix("OK") ?? false
+    public func setMode(_ mode: FanMode) -> Bool {
+        send("MODE \(mode.rawValue)")?.hasPrefix("OK") ?? false
     }
 
     @discardableResult
