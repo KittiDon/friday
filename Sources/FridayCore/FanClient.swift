@@ -24,18 +24,23 @@ public struct FanControlStatus: Sendable, Equatable {
 /// model, not an accident: if Friday crashes, the fan goes back to its stock
 /// curve without anyone having to clean up.
 public final class FanClient: @unchecked Sendable {
-    public static let socketPath = "/var/run/com.kirtan.friday.fan.sock"
+    public static let defaultSocketPath = "/var/run/com.kirtan.friday.fan.sock"
+
+    /// Overridable so the protocol can be exercised against a dry-run helper.
+    private let socketPath: String
 
     private var descriptor: Int32 = -1
     private let lock = NSLock()
 
-    public init() {}
+    public init(socketPath: String = FanClient.defaultSocketPath) {
+        self.socketPath = socketPath
+    }
 
     deinit { disconnect() }
 
     /// Whether the helper is installed and listening at all.
     public static var isHelperInstalled: Bool {
-        FileManager.default.fileExists(atPath: socketPath)
+        FileManager.default.fileExists(atPath: defaultSocketPath)
     }
 
     public var isConnected: Bool {
@@ -53,7 +58,13 @@ public final class FanClient: @unchecked Sendable {
 
     private func connectLocked() -> Bool {
         if descriptor >= 0 { return true }
-        guard FileManager.default.fileExists(atPath: Self.socketPath) else { return false }
+        guard FileManager.default.fileExists(atPath: socketPath) else { return false }
+
+        // sun_path is 104 bytes; a longer path would be silently truncated and
+        // connect to the wrong place.
+        guard socketPath.utf8.count < MemoryLayout.size(ofValue: sockaddr_un().sun_path) else {
+            return false
+        }
 
         let handle = socket(AF_UNIX, SOCK_STREAM, 0)
         guard handle >= 0 else { return false }
@@ -67,7 +78,7 @@ public final class FanClient: @unchecked Sendable {
                 to: CChar.self,
                 capacity: pathCapacity
             ) { path in
-                _ = strlcpy(path, Self.socketPath, pathCapacity)
+                _ = strlcpy(path, socketPath, pathCapacity)
             }
         }
 

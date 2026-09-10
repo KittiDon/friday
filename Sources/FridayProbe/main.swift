@@ -13,6 +13,55 @@ import AppKit
 // `--temp` is a deliberately cheap path: it reads three known keys instead of
 // enumerating all 600-odd, so build scripts can poll it without adding load to
 // a machine that is already too warm.
+// `--fanproto <socket>` exercises the client/helper conversation end to end
+// against a dry-run helper, so the protocol is proven before the privileged
+// install rather than after it.
+if let index = CommandLine.arguments.firstIndex(of: "--fanproto"),
+   index + 1 < CommandLine.arguments.count {
+    let path = CommandLine.arguments[index + 1]
+    let client = FanClient(socketPath: path)
+
+    guard client.connect() else {
+        print("\u{001B}[31mcould not connect\u{001B}[0m to \(path)")
+        exit(1)
+    }
+    print("connected to \(path)\n")
+
+    func show(_ label: String) -> Bool {
+        guard let status = client.status() else {
+            print("  \u{001B}[31m\(label): no status\u{001B}[0m")
+            return false
+        }
+        print(String(
+            format: "  %@ mode=%@ floor=%.0f actual=%.0f (stock %.0f, max %.0f)",
+            label.padding(toLength: 14, withPad: " ", startingAt: 0),
+            status.mode.rawValue, status.currentFloor, status.actualRPM,
+            status.stockMinimum, status.maximum
+        ))
+        return true
+    }
+
+    @discardableResult
+    func expect(_ mode: FanMode, _ label: String) -> Bool {
+        guard let status = client.status() else { return false }
+        let matched = status.mode == mode
+        let mark = matched ? "\u{001B}[32m✓\u{001B}[0m" : "\u{001B}[31m✗\u{001B}[0m"
+        print("  \(mark) \(label) reads back as \(status.mode.rawValue), floor \(Int(status.currentFloor))")
+        return matched
+    }
+
+    var ok = show("initial:")
+    print("")
+    ok = client.setMode(.max) && ok
+    ok = expect(.max, "after set max: ") && ok
+    ok = client.setMode(.auto) && ok
+    ok = expect(.auto, "after set auto:") && ok
+
+    client.disconnect()
+    print("\n\(ok ? "\u{001B}[32mprotocol OK\u{001B}[0m" : "\u{001B}[31mprotocol FAILED\u{001B}[0m")")
+    exit(ok ? 0 : 1)
+}
+
 // `--fan` reports what the fan controller sees and which mode it derives, plus
 // whether the menu bar glyphs actually resolve on this macOS.
 if CommandLine.arguments.contains("--fan") {

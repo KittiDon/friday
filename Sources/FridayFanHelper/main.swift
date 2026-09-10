@@ -17,7 +17,17 @@ import SMCKit
 //      pinned.
 //   4. Commands are a fixed vocabulary. Nothing here executes arbitrary input.
 
-let socketPath = "/var/run/com.kirtan.friday.fan.sock"
+// A dry run serves the real protocol against real SMC *reads*, but never
+// writes and never needs root. It exists so the client conversation can be
+// verified before the privileged install, rather than after.
+let isDryRun = CommandLine.arguments.contains("--dry-run")
+let socketPath: String = {
+    if let index = CommandLine.arguments.firstIndex(of: "--socket"),
+       index + 1 < CommandLine.arguments.count {
+        return CommandLine.arguments[index + 1]
+    }
+    return "/var/run/com.kirtan.friday.fan.sock"
+}()
 let statePath = "/var/db/com.kirtan.friday.fan-stock"
 let clientTimeoutSeconds: time_t = 120
 
@@ -25,7 +35,7 @@ func log(_ message: String) {
     FileHandle.standardError.write(Data("friday-fan: \(message)\n".utf8))
 }
 
-guard geteuid() == 0 else {
+guard isDryRun || geteuid() == 0 else {
     log("must run as root")
     exit(1)
 }
@@ -54,6 +64,7 @@ func loadRecordedStock() -> Double? {
 }
 
 func recordStock(_ value: Double) {
+    guard !isDryRun else { return }
     try? "\(bootTimeStamp()) \(value)".write(toFile: statePath, atomically: true, encoding: .utf8)
 }
 
@@ -74,7 +85,15 @@ guard let fan = SMCFanController(connection: smc, index: 0, stockMinimum: loadRe
 recordStock(fan.stockMinimum)
 log("ready — fan floor \(Int(fan.stockMinimum)) RPM, ceiling \(Int(fan.maximum)) RPM")
 
+// In a dry run the floor is only simulated, so the client round-trip — set a
+// mode, read it back — can be verified without writing to hardware.
+var simulatedMode: FanMode = .auto
+
 func releaseFloor(_ reason: String) {
+    if isDryRun {
+        simulatedMode = .auto
+        return
+    }
     guard let status = fan.status(), status.mode != .auto else { return }
     do {
         try fan.restoreStock()
@@ -103,6 +122,16 @@ for signalNumber in [SIGTERM, SIGINT, SIGHUP] {
 }
 
 // MARK: - Socket
+
+// sockaddr_un.sun_path is 104 bytes on macOS. strlcpy would truncate a longer
+// path without complaint, and the mismatch is baffling to debug: unlink removes
+// the full path while bind uses the truncated one, so a stale socket survives
+// and bind fails with "address already in use".
+let sunPathCapacity = MemoryLayout.size(ofValue: sockaddr_un().sun_path)
+if socketPath.utf8.count >= sunPathCapacity {
+    log("socket path is \(socketPath.utf8.count) bytes, limit is \(sunPathCapacity - 1)")
+    exit(1)
+}
 
 unlink(socketPath)
 
@@ -137,7 +166,8 @@ chmod(socketPath, 0o660)
 var adminGroup = Darwin.group()
 var groupBuffer = [CChar](repeating: 0, count: 4096)
 var groupResult: UnsafeMutablePointer<Darwin.group>?
-if getgrnam_r("admin", &adminGroup, &groupBuffer, groupBuffer.count, &groupResult) == 0,
+if !isDryRun,
+   getgrnam_r("admin", &adminGroup, &groupBuffer, groupBuffer.count, &groupResult) == 0,
    groupResult != nil {
     chown(socketPath, 0, adminGroup.gr_gid)
 }
@@ -160,15 +190,24 @@ func handle(_ line: String) -> String {
 
     case "STATUS":
         guard let status = fan.status() else { return "ERR no status" }
+        let mode = isDryRun ? simulatedMode : status.mode
+        let floor = isDryRun
+            ? (simulatedMode == .max ? status.maximum : status.stockMinimum)
+            : status.currentFloor
         return String(
             format: "OK actual=%.0f floor=%.0f stock=%.0f max=%.0f mode=%@",
-            status.actualRPM, status.currentFloor, status.stockMinimum,
-            status.maximum, status.mode.rawValue
+            status.actualRPM, floor, status.stockMinimum,
+            status.maximum, mode.rawValue
         )
 
     case "MODE":
         guard parts.count == 2, let mode = FanMode(rawValue: parts[1].lowercased()) else {
             return "ERR usage: MODE auto|max"
+        }
+        if isDryRun {
+            simulatedMode = mode
+            log("dry run: would set mode \(mode.rawValue)")
+            return "OK mode=\(mode.rawValue)"
         }
         do {
             try fan.setMode(mode)

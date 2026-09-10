@@ -119,6 +119,18 @@ swift run FridayProbe --gain     # builds a real gain pipeline and measures its 
 swift run FridayProbe --alerts   # drives every alert rule and shows detector input
 swift run FridayProbe --cleanurl # tracker-stripping test suite, both directions
 swift run FridayProbe --speed    # real connection test
+swift run FridayProbe --fan      # fan hardware, derived mode, menu bar glyphs
+```
+
+### Testing fan control without root
+
+The helper can serve its protocol against real SMC *reads* while never writing and
+never needing root, so the client conversation is verifiable before the privileged
+install rather than after it:
+
+```sh
+swift run FridayFanHelper --dry-run --socket /tmp/fridayfan.sock &
+swift run FridayProbe --fanproto /tmp/fridayfan.sock
 ```
 
 ## Licence
