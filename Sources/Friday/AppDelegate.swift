@@ -1,7 +1,6 @@
 import AppKit
 import SwiftUI
 import Combine
-import Carbon.HIToolbox
 import FridayCore
 
 @MainActor
@@ -11,27 +10,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var store: VitalsStore!
     private var cancellables = Set<AnyCancellable>()
     private var outsideClickMonitor: Any?
-    private let windows = WindowManager()
-    private var clipboard: ClipboardHistory!
     private let cleaner = Cleaner()
     private let uninstaller = Uninstaller()
-    private let snippets = SnippetEngine()
     private let capture = ScreenCapture()
     private let mixer = AudioMixer()
-    private let switcherController = SwitcherController()
     private let keepAwake = KeepAwake()
     private let settings = FridaySettings()
     private let alerts = AlertMonitor()
-    private let clipboardPrivacy = ClipboardPrivacy()
     private let speedTest = SpeedTest()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         let store = VitalsStore(settings: settings, alerts: alerts)
         self.store = store
-
-        let clipboard = ClipboardHistory(privacy: clipboardPrivacy)
-        clipboard.start()
-        self.clipboard = clipboard
 
         buildStatusItem()
         buildPopover(store: store)
@@ -44,11 +34,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
             .store(in: &cancellables)
 
-        registerWindowShortcuts()
-        // Silently a no-op without Accessibility; the panel explains why.
-        snippets.start()
-        registerSwitcherShortcut()
-        registerPastePlainShortcut()
         alerts.$alerts
             .receive(on: RunLoop.main)
             .sink { [weak self] _ in
@@ -76,58 +61,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         mixer.unmuteAll()
-        snippets.stop()
         keepAwake.stop()
-        switcherController.dismiss()
         if let monitor = outsideClickMonitor { NSEvent.removeMonitor(monitor) }
     }
 
     // MARK: Window shortcuts
-
-    /// Carbon hotkeys can be claimed without any permission; only acting on a
-    /// window needs Accessibility. Registering up front means the shortcuts
-    /// start working the moment the user grants it, with no restart.
-    private func registerWindowShortcuts() {
-        var taken: [String] = []
-        for binding in WindowShortcuts.defaults {
-            let slot = binding.slot
-            let claimed = HotKeyManager.shared.register(binding.shortcut) { [weak self] in
-                self?.windows.apply(slot)
-            }
-            if !claimed { taken.append(binding.shortcut.display) }
-        }
-        if !taken.isEmpty {
-            let message = "Friday: shortcuts already in use elsewhere: \(taken.joined(separator: " "))\n"
-            FileHandle.standardError.write(Data(message.utf8))
-        }
-    }
-
-    /// Option-Tab, because macOS reserves Command-Tab and will not hand it over.
-    private func registerSwitcherShortcut() {
-        let shortcut = Shortcut(
-            keyCode: UInt32(kVK_Tab),
-            modifiers: UInt32(optionKey),
-            display: "⌥⇥"
-        )
-        let claimed = HotKeyManager.shared.register(shortcut) { [weak self] in
-            self?.switcherController.advance()
-        }
-        if !claimed {
-            FileHandle.standardError.write(Data("Friday: ⌥Tab is already taken\n".utf8))
-        }
-    }
-
-    /// ⌥⌘V pastes without formatting, leaving the rich original on the clipboard.
-    private func registerPastePlainShortcut() {
-        let shortcut = Shortcut(
-            keyCode: UInt32(kVK_ANSI_V),
-            modifiers: UInt32(optionKey | cmdKey),
-            display: "⌥⌘V"
-        )
-        HotKeyManager.shared.register(shortcut) {
-            PastePlain.paste()
-        }
-    }
 
     // MARK: Status item
 
@@ -236,16 +174,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func buildPopover(store: VitalsStore) {
         let panel = VitalsPanel(
             store: store,
-            clipboard: clipboard,
             cleaner: cleaner,
             uninstaller: uninstaller,
-            snippets: snippets,
             capture: capture,
             mixer: mixer,
             keepAwake: keepAwake,
             settings: settings,
             alerts: alerts,
-            clipboardPrivacy: clipboardPrivacy,
             speedTest: speedTest
         ) { NSApp.terminate(nil) }
         popover = NSPopover()

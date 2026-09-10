@@ -4,8 +4,7 @@ import FridayCore
 enum PanelTab: String, CaseIterable, Identifiable {
     case vitals = "Vitals"
     case audio = "Audio"
-    case windows = "Windows"
-    case text = "Text"
+    case capture = "Capture"
     case disk = "Disk"
 
     var id: String { rawValue }
@@ -13,16 +12,13 @@ enum PanelTab: String, CaseIterable, Identifiable {
 
 struct VitalsPanel: View {
     @ObservedObject var store: VitalsStore
-    @ObservedObject var clipboard: ClipboardHistory
     @ObservedObject var cleaner: Cleaner
     @ObservedObject var uninstaller: Uninstaller
-    @ObservedObject var snippets: SnippetEngine
     @ObservedObject var capture: ScreenCapture
     @ObservedObject var mixer: AudioMixer
     @ObservedObject var keepAwake: KeepAwake
     @ObservedObject var settings: FridaySettings
     @ObservedObject var alerts: AlertMonitor
-    @ObservedObject var clipboardPrivacy: ClipboardPrivacy
     @ObservedObject var speedTest: SpeedTest
     var onQuit: () -> Void
 
@@ -70,8 +66,7 @@ struct VitalsPanel: View {
                 switch tab {
                 case .vitals: vitals
                 case .audio: AudioSection(mixer: mixer)
-                case .windows: WindowsSection(store: store)
-                case .text: textTools
+                case .capture: CaptureSection(capture: capture)
                 case .disk: DiskSection(cleaner: cleaner, uninstaller: uninstaller)
                 }
             }
@@ -80,26 +75,13 @@ struct VitalsPanel: View {
         .frame(height: 430)
     }
 
-    /// Capture, snippets and clipboard together: everything that moves text
-    /// in and out of other apps.
-    private var textTools: some View {
-        VStack(spacing: 8) {
-            CaptureSection(capture: capture)
-            SnippetsSection(snippets: snippets, accessibilityTrusted: store.accessibilityTrusted)
-            ClipboardSection(clipboard: clipboard, privacy: clipboardPrivacy)
-        }
-    }
-
     private var vitals: some View {
         VStack(spacing: 8) {
             AlertsSection(monitor: alerts)
             ToolsSection(keepAwake: keepAwake)
             ThermalSection(store: store)
             FanControlSection(store: store)
-            CPUSection(store: store)
-            MemorySection(store: store)
-            BatterySection(store: store)
-            StorageSection(store: store, speedTest: speedTest)
+            SystemBar(store: store, speedTest: speedTest)
             SettingsSection(settings: settings)
         }
     }

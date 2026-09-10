@@ -16,6 +16,20 @@ enum Format {
             : String(format: "%.1f %@", size, units[unit])
     }
 
+    /// Very short byte form for tight spaces: "37G", "870M".
+    static func compactBytes(_ value: UInt64) -> String {
+        let units: [(UInt64, String)] = [
+            (1_099_511_627_776, "T"), (1_073_741_824, "G"), (1_048_576, "M"), (1024, "K")
+        ]
+        for (scale, suffix) in units where value >= scale {
+            let scaled = Double(value) / Double(scale)
+            return scaled >= 10
+                ? String(format: "%.0f%@", scaled, suffix)
+                : String(format: "%.1f%@", scaled, suffix)
+        }
+        return "\(value)B"
+    }
+
     static func rate(_ bytesPerSecond: Double) -> String {
         bytes(UInt64(max(bytesPerSecond, 0))) + "/s"
     }

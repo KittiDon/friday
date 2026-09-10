@@ -20,18 +20,24 @@ public enum SamplingCadence: Sendable {
 
     public var interval: TimeInterval? {
         switch self {
+        // Every second whenever the screen is on. Temperature and fan speed
+        // are the numbers people watch move, and a five- or fifteen-second
+        // readout is worse than useless — it shows a state that has passed.
+        // The cost is kept down by *what* is sampled rather than how often:
+        // with the panel closed only the CPU temperature, fan and load are
+        // read, not all thirty-one sensors. See VitalsStore.refresh.
         case .foreground:  return 1.0
-        case .background:  return 5.0
-        case .conserving:  return 15.0
+        case .background:  return 1.0
+        case .conserving:  return 1.0
         case .suspended:   return nil
         }
     }
 
     public var label: String {
         switch self {
-        case .foreground: return "Live"
-        case .background: return "Every 5s"
-        case .conserving: return "Every 15s — saving battery"
+        case .foreground: return "Live — every second"
+        case .background: return "Every second"
+        case .conserving: return "Every second"
         case .suspended:  return "Paused"
         }
     }

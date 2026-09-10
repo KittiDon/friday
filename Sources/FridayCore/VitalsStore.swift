@@ -71,12 +71,6 @@ public final class VitalsStore: ObservableObject {
     @Published public private(set) var fanControl: FanControlStatus?
     @Published public private(set) var fanHelperInstalled = false
 
-    /// Whether macOS lets Friday move other apps' windows.
-    @Published public private(set) var accessibilityTrusted = false
-
-    /// Needed only so the switcher can show window titles rather than app names.
-    @Published public private(set) var screenRecordingTrusted = false
-
     public private(set) var cpuHistory = History(capacity: 60)
     public private(set) var temperatureHistory = History(capacity: 60)
     public private(set) var memoryHistory = History(capacity: 60)
@@ -113,8 +107,6 @@ public final class VitalsStore: ObservableObject {
         // Prime the delta-based samplers so the first visible reading is real.
         _ = cpuSampler.sample()
         _ = networkSampler.sample()
-        accessibilityTrusted = Accessibility.isTrusted
-        screenRecordingTrusted = ScreenRecording.isTrusted
         refresh()
         scheduler.start()
     }
@@ -142,34 +134,6 @@ public final class VitalsStore: ObservableObject {
             smcAvailable = false
             smcError = String(describing: error)
         }
-    }
-
-    // MARK: Window management
-
-    /// Prompts for Accessibility, then re-checks shortly after — the user may
-    /// grant it in System Settings while Friday keeps running.
-    public func requestAccessibility() {
-        Accessibility.request()
-        Task { [weak self] in
-            try? await Task.sleep(nanoseconds: 2_000_000_000)
-            self?.accessibilityTrusted = Accessibility.isTrusted
-        }
-    }
-
-    public func openAccessibilitySettings() {
-        Accessibility.openSettings()
-    }
-
-    public func requestScreenRecording() {
-        ScreenRecording.request()
-        Task { [weak self] in
-            try? await Task.sleep(nanoseconds: 2_000_000_000)
-            self?.screenRecordingTrusted = ScreenRecording.isTrusted
-        }
-    }
-
-    public func openScreenRecordingSettings() {
-        ScreenRecording.openSettings()
     }
 
     // MARK: Fan control
@@ -205,31 +169,44 @@ public final class VitalsStore: ObservableObject {
     /// Current mode, or `.auto` when the helper is not installed.
     public var fanMode: FanMode { fanControl?.mode ?? .auto }
 
+    /// Samples once a second. What it reads depends on whether anyone is
+    /// looking: with the panel closed only the few values the menu bar shows
+    /// are read, which is three SMC calls rather than sixty-odd.
     private func refresh() {
+        let isPanelOpen = scheduler?.cadence == .foreground
         var next = vitals
 
         next.cpu = cpuSampler.sample()
-        next.memory = memorySampler.sample()
-        next.network = networkSampler.sample()
 
         if let sensors {
-            next.temperatures = sensors.temperatures().sorted { $0.value > $1.value }
-            next.fans = sensors.fans()
+            // Always cheap: the readout needs these every tick.
             next.cpuTemperature = sensors.cpuTemperature()
+            next.fans = sensors.fans()
+
+            // The full sensor sweep is only worth it when it is on screen.
+            if isPanelOpen {
+                next.temperatures = sensors.temperatures().sorted { $0.value > $1.value }
+            }
+        }
+
+        if isPanelOpen {
+            next.memory = memorySampler.sample()
+            next.network = networkSampler.sample()
         }
 
         if slowTickCounter == 0 {
             next.battery = batterySampler.sample()
             next.disk = diskSampler.sample()
+            // Alerts watch memory pressure, so it is sampled on the slow tick
+            // even when the panel is closed and the full sweep is skipped.
+            if !isPanelOpen { next.memory = memorySampler.sample() }
             refreshFanStatus()
-            accessibilityTrusted = Accessibility.isTrusted
-            screenRecordingTrusted = ScreenRecording.isTrusted
         }
         slowTickCounter = (slowTickCounter + 1) % Self.slowTickInterval
 
         if let busy = next.cpu?.total.busy { cpuHistory.append(busy) }
         if let temperature = next.cpuTemperature { temperatureHistory.append(temperature) }
-        if let used = next.memory?.usedFraction { memoryHistory.append(used) }
+        if isPanelOpen, let used = next.memory?.usedFraction { memoryHistory.append(used) }
 
         vitals = next
         alertMonitor.evaluate(vitals: next, settings: settings)

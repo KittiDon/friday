@@ -289,49 +289,6 @@ if CommandLine.arguments.contains("--gain") {
     exit(0)
 }
 
-// `--windows` checks what the switcher can actually see. Window *titles* need
-// Screen Recording permission on modern macOS; without it the list degrades to
-// application names, which is worth knowing explicitly rather than discovering.
-if CommandLine.arguments.contains("--windows") {
-    // Stage-by-stage counts, so a wrong filter is visible rather than inferred.
-    let options: CGWindowListOption = [.optionOnScreenOnly, .excludeDesktopElements]
-    let raw = (CGWindowListCopyWindowInfo(options, kCGNullWindowID) as? [[String: Any]]) ?? []
-    print("raw entries:        \(raw.count)")
-
-    let layerZero = raw.filter { ($0[kCGWindowLayer as String] as? Int) == 0 }
-    print("layer == 0:         \(layerZero.count)")
-
-    var bigEnough = 0
-    for entry in layerZero {
-        guard let dictionary = entry[kCGWindowBounds as String] as? [String: Any] else { continue }
-        let width = dictionary["Width"] as? CGFloat ?? 0
-        let height = dictionary["Height"] as? CGFloat ?? 0
-        if width > 120 && height > 80 { bigEnough += 1 }
-    }
-    print("large enough:       \(bigEnough)")
-    print("distinct layers:    \(Set(raw.compactMap { $0[kCGWindowLayer as String] as? Int }).sorted())")
-    print("")
-
-    let switcher = WindowSwitcher()
-    let windows = switcher.windows()
-    print("windows visible: \(windows.count)")
-    var withTitles = 0
-    for window in windows {
-        let hasTitle = !window.title.isEmpty
-        if hasTitle { withTitles += 1 }
-        let mark = hasTitle ? "\u{001B}[32m+\u{001B}[0m" : "\u{001B}[33m-\u{001B}[0m"
-        print("  \(mark) \(window.appName.padding(toLength: 22, withPad: " ", startingAt: 0)) \(window.displayTitle)")
-    }
-    print("")
-    if withTitles == 0 && !windows.isEmpty {
-        print("\u{001B}[33mNo window titles available\u{001B}[0m — needs Screen Recording permission.")
-        print("The switcher still works, but lists apps rather than windows.")
-    } else {
-        print("\(withTitles) of \(windows.count) windows reported a title.")
-    }
-    exit(0)
-}
-
 // `--ocr <file>` checks Vision text recognition against a known image.
 if let index = CommandLine.arguments.firstIndex(of: "--ocr"),
    index + 1 < CommandLine.arguments.count {

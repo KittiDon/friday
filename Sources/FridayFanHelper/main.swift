@@ -40,6 +40,12 @@ guard isDryRun || geteuid() == 0 else {
     exit(1)
 }
 
+// Writing a reply to a client that has already hung up raises SIGPIPE, whose
+// default action is to kill the process. A socket daemon must never take that
+// default: without this the helper dies on every client that disconnects
+// mid-exchange, and launchd quietly restarts it in a loop.
+signal(SIGPIPE, SIG_IGN)
+
 // MARK: - Stock value persistence
 //
 // F0Mn survives until the machine reboots, so after an unclean exit the current
@@ -89,14 +95,20 @@ log("ready — fan floor \(Int(fan.stockMinimum)) RPM, ceiling \(Int(fan.maximum
 // mode, read it back — can be verified without writing to hardware.
 var simulatedMode: FanMode = .auto
 
+/// What this process last applied. Tracked in memory so a disconnect does not
+/// need an SMC read to decide whether anything must be undone — three
+/// processes on this Mac talk to the SMC, and the fewer calls the better.
+var appliedMode: FanMode = .auto
+
 func releaseFloor(_ reason: String) {
     if isDryRun {
         simulatedMode = .auto
         return
     }
-    guard let status = fan.status(), status.mode != .auto else { return }
+    guard appliedMode != .auto else { return }
     do {
         try fan.restoreStock()
+        appliedMode = .auto
         log("returned to auto (\(reason))")
     } catch {
         log("FAILED to return to auto: \(error)")
@@ -172,7 +184,8 @@ if !isDryRun,
     chown(socketPath, 0, adminGroup.gr_gid)
 }
 
-guard listen(listener, 1) == 0 else {
+// A backlog of one means a second client is refused rather than queued.
+guard listen(listener, 8) == 0 else {
     log("listen() failed")
     exit(1)
 }
@@ -211,6 +224,7 @@ func handle(_ line: String) -> String {
         }
         do {
             try fan.setMode(mode)
+            appliedMode = mode
             log("mode set to \(mode.rawValue)")
             return "OK mode=\(mode.rawValue)"
         } catch {
@@ -220,6 +234,7 @@ func handle(_ line: String) -> String {
     case "RESET":
         do {
             try fan.restoreStock()
+            appliedMode = .auto
             log("mode reset to auto")
             return "OK mode=auto"
         } catch {
@@ -259,7 +274,11 @@ while true {
             let written = response.withUTF8 { bytes in
                 write(client, bytes.baseAddress, bytes.count)
             }
-            if written <= 0 { break readLoop }
+            if written <= 0 {
+                // EPIPE now surfaces here rather than as a fatal signal.
+                log("client went away mid-reply")
+                break readLoop
+            }
         }
     }
 
