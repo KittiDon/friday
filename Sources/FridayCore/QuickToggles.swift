@@ -32,7 +32,8 @@ public enum QuickToggles {
             QuickToggle(id: "lock", title: "Lock screen", symbol: "lock") {
                 runAppleScript(#"tell application "System Events" to keystroke "q" using {command down, control down}"#)
             },
-            QuickToggle(id: "sleepdisplay", title: "Sleep display", symbol: "display") {
+            // Turns the screen off; the Mac itself stays awake.
+            QuickToggle(id: "display", title: "Display", symbol: "display") {
                 shell("/usr/bin/pmset", ["displaysleepnow"])
             },
             QuickToggle(id: "finder", title: "Restart Finder", symbol: "arrow.clockwise") {
