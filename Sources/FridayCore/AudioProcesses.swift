@@ -110,6 +110,15 @@ public enum AudioProcessList {
             }
 
             guard !seen.contains(identity) else { continue }
+
+            // Core Audio lists every client, most of which are system daemons
+            // nobody wants a volume slider for. Show real applications — the
+            // ones with a Dock presence — plus anything actually making sound,
+            // which keeps command line players like afplay visible.
+            let isRealApp = pid > 0
+                && NSRunningApplication(processIdentifier: pid)?.activationPolicy == .regular
+            guard isRealApp || playing else { continue }
+
             seen.insert(identity)
 
             result.append(AudioProcess(id: object, bundleID: identity, pid: pid, isPlaying: playing))

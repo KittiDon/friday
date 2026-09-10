@@ -231,15 +231,22 @@ func handle(_ line: String) -> String {
         do {
             let took = try fan.setMode(mode)
             guard took else {
-                log("SMC accepted the write for \(mode.rawValue) but did not apply it")
-                return "ERR the SMC ignored the write"
+                log("no mechanism worked for \(mode.rawValue); the SMC ignored every write")
+                return "ERR no fan mechanism on this Mac accepted the write"
             }
             appliedMode = mode
-            log("mode set to \(mode.rawValue)")
-            return "OK mode=\(mode.rawValue)"
+            log("mode set to \(mode.rawValue) via \(fan.lastMechanism.rawValue)")
+            return "OK mode=\(mode.rawValue) via=\(fan.lastMechanism.rawValue)"
         } catch {
             return "ERR \(error)"
         }
+
+    case "DIAG":
+        // Reports which mechanisms this Mac honours, so a failure needs no
+        // second round trip to diagnose.
+        let findings = fan.probeMechanisms()
+        for line in findings { log("diag: \(line)") }
+        return "OK " + findings.joined(separator: " | ")
 
     case "RESET":
         do {

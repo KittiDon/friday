@@ -6,9 +6,8 @@ struct CaptureSection: View {
 
     var body: some View {
         Card {
-            SectionHeader(title: "Capture", trailing: capture.isCapturing ? "selecting…" : nil)
+            SectionHeader(title: "Capture", trailing: capture.isCapturing ? "selecting…" : "on-device OCR")
             buttons
-            note
             if let result = capture.lastResult {
                 Text(result)
                     .font(.system(size: 10))
@@ -35,7 +34,7 @@ struct CaptureSection: View {
                     .font(.system(size: 9))
             }
             .frame(maxWidth: .infinity)
-            .padding(.vertical, 7)
+            .padding(.vertical, 6)
             .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 7))
         }
         .buttonStyle(.plain)

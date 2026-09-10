@@ -50,7 +50,8 @@ struct ToolsSection: View {
     // MARK: Toggles
 
     private var toggles: some View {
-        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 5), count: 4), spacing: 5) {
+        // Columns follow the number of toggles, so the row is always even.
+        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 5), count: QuickToggles.all.count), spacing: 5) {
             ForEach(QuickToggles.all) { toggle in
                 Button { toggle.action() } label: {
                     VStack(spacing: 3) {

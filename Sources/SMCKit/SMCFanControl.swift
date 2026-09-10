@@ -97,24 +97,45 @@ public final class SMCFanController {
         )
     }
 
+    /// Which mechanism actually moved the fan.
+    public enum Mechanism: String, Sendable {
+        case override   // FS! + F0Tg
+        case minimum    // F0Mn
+        case none
+    }
+
+    public private(set) var lastMechanism: Mechanism = .none
+
     /// Applies a mode. Requires root.
     ///
-    /// Uses the SMC's manual-override path — `FS!` plus the target `F0Tg` —
-    /// because raising the minimum alone does not work here: writing `F0Mn`
-    /// returns success and changes nothing, most likely because the controller
-    /// rejects a minimum equal to the maximum.
+    /// Two mechanisms exist and which one a given Mac honours is not
+    /// discoverable up front — this one accepts a write to `F0Mn` and then
+    /// ignores it. So both are tried, each verified by reading the value back,
+    /// and the one that took is remembered. An SMC success code means nothing
+    /// on its own.
     ///
-    /// Manual override is only ever used to pin the fan at its *maximum*. A low
-    /// target is never written, so the mode that could actually overheat this
-    /// Mac remains unreachable, and `auto` hands control back wholesale by
-    /// clearing the override bit.
-    ///
-    /// Every write is read back. The SMC reports success for writes it then
-    /// ignores, so an unverified write tells you nothing.
+    /// The safety property holds for both: override is only ever used to pin
+    /// the fan at its *maximum*, a low target is never written, and `auto`
+    /// releases control wholesale. The mode that could overheat this Mac is
+    /// unreachable by construction.
     @discardableResult
     public func setMode(_ mode: FanMode) throws -> Bool {
+        if tryOverride(mode) {
+            lastMechanism = .override
+            return true
+        }
+        if tryMinimum(mode) {
+            lastMechanism = .minimum
+            return true
+        }
+        lastMechanism = .none
+        return false
+    }
+
+    /// `FS!` plus the target. What most third-party fan tools use.
+    private func tryOverride(_ mode: FanMode) -> Bool {
         guard let overrideKey = SMCKey("FS! "),
-              let targetKey = SMCKey("F\(index)Tg") else { throw SMCError.notConnected }
+              let targetKey = SMCKey("F\(index)Tg") else { return false }
 
         let bit = UInt16(1) << UInt16(index)
         let current = UInt16(smc.value("FS! ") ?? 0)
@@ -122,15 +143,40 @@ public final class SMCFanController {
         switch mode {
         case .max:
             // Target first, so the fan never sits in manual at a stale value.
-            try smc.writeValue(targetKey, value: maximum)
-            try smc.writeValue(overrideKey, value: Double(current | bit))
+            try? smc.writeValue(targetKey, value: maximum)
+            try? smc.writeValue(overrideKey, value: Double(current | bit))
+            return (UInt16(smc.value("FS! ") ?? 0) & bit) != 0
         case .auto:
-            // Clearing the bit returns the fan to the Mac's own curve; the
-            // target is then the controller's to set.
-            try smc.writeValue(overrideKey, value: Double(current & ~bit))
+            try? smc.writeValue(overrideKey, value: Double(current & ~bit))
+            return (UInt16(smc.value("FS! ") ?? 0) & bit) == 0
         }
+    }
 
-        return currentMode() == mode
+    /// Raising the minimum. Ignored on this Mac, honoured on some others.
+    private func tryMinimum(_ mode: FanMode) -> Bool {
+        guard let key = SMCKey("F\(index)Mn") else { return false }
+        // A minimum equal to the maximum appears to be rejected, so back off
+        // slightly — the fan still runs effectively flat out.
+        let wanted = mode == .max ? maximum - 100 : stockMinimum
+        try? smc.writeValue(key, value: wanted)
+        guard let readBack = currentFloor() else { return false }
+        return abs(readBack - wanted) < 150
+    }
+
+    /// Reports which mechanisms this Mac will actually honour, by trying each
+    /// and putting everything back. For diagnostics.
+    public func probeMechanisms() -> [String] {
+        var results: [String] = []
+        let restore = currentMode()
+
+        results.append("override (FS! + F0Tg): \(tryOverride(.max) ? "works" : "ignored")")
+        _ = tryOverride(.auto)
+
+        results.append("minimum (F0Mn):        \(tryMinimum(.max) ? "works" : "ignored")")
+        _ = tryMinimum(.auto)
+
+        _ = try? setMode(restore)
+        return results
     }
 
     /// Puts the fan back under the Mac's own control.

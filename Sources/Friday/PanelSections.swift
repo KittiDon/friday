@@ -10,7 +10,7 @@ struct ThermalSection: View {
 
     var body: some View {
         Card {
-            SectionHeader(title: "Thermals", trailing: fanSummary)
+            SectionHeader(title: "Thermals", trailing: hottestLabel)
             if let temperature = store.vitals.cpuTemperature {
                 headline(temperature)
                 Sparkline(
@@ -24,7 +24,6 @@ struct ThermalSection: View {
                     .font(.system(size: 11))
                     .foregroundStyle(.secondary)
             }
-            fanMeter
             advice
         }
     }
@@ -39,27 +38,9 @@ struct ThermalSection: View {
                 .font(.system(size: 11, weight: .medium))
                 .foregroundStyle(.secondary)
             Spacer()
-            if let hottest = store.vitals.temperatures.first {
-                Text(hottest.label)
-                    .font(.system(size: 10))
-                    .foregroundStyle(.tertiary)
-            }
         }
     }
 
-    @ViewBuilder
-    private var fanMeter: some View {
-        if let fan = store.vitals.fans.first {
-            VStack(alignment: .leading, spacing: 4) {
-                StatRow(
-                    label: "Fan",
-                    value: String(format: "%.0f RPM", fan.actualRPM),
-                    tint: loadTint(fan.loadFraction)
-                )
-                MeterBar(fraction: fan.loadFraction, tint: loadTint(fan.loadFraction))
-            }
-        }
-    }
 
     @ViewBuilder
     private var advice: some View {
@@ -71,9 +52,9 @@ struct ThermalSection: View {
         }
     }
 
-    private var fanSummary: String? {
-        guard let fan = store.vitals.fans.first else { return nil }
-        return String(format: "%.0f–%.0f RPM", fan.minimumRPM, fan.maximumRPM)
+    /// Which sensor is driving the headline number, not a second fan readout.
+    private var hottestLabel: String? {
+        store.vitals.temperatures.first.map(\.label)
     }
 }
 

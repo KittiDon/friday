@@ -4,8 +4,7 @@ import FridayCore
 enum PanelTab: String, CaseIterable, Identifiable {
     case vitals = "Vitals"
     case audio = "Audio"
-    case capture = "Capture"
-    case disk = "Disk"
+    case tools = "Tools"
 
     var id: String { rawValue }
 }
@@ -66,13 +65,21 @@ struct VitalsPanel: View {
                 switch tab {
                 case .vitals: vitals
                 case .audio: AudioSection(mixer: mixer)
-                case .capture: CaptureSection(capture: capture)
-                case .disk: DiskSection(cleaner: cleaner, uninstaller: uninstaller)
+                case .tools: toolsTab
                 }
             }
             .padding(10)
         }
         .frame(height: 430)
+    }
+
+    /// Capture and disk together. Capture alone was one small card in a tab of
+    /// its own, mostly empty space.
+    private var toolsTab: some View {
+        VStack(spacing: 8) {
+            CaptureSection(capture: capture)
+            DiskSection(cleaner: cleaner, uninstaller: uninstaller)
+        }
     }
 
     private var vitals: some View {
