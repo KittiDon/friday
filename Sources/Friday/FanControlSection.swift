@@ -2,7 +2,7 @@ import SwiftUI
 import FridayCore
 import SMCKit
 
-/// Fan mode: the Mac's own curve, or full speed.
+/// Fan mode: the Mac's own curve, an earlier temperature curve, or full speed.
 ///
 /// Both are expressed by moving the fan's *minimum* speed. Manual override is
 /// never used, so the Mac can always spin the fan faster than asked — Friday

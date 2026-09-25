@@ -4,12 +4,16 @@ import Foundation
 public enum FanMode: String, Sendable, CaseIterable {
     /// The Mac's own thermal curve, with the factory minimum restored.
     case auto
+    /// The floor follows CPU temperature, starting far earlier than Apple's
+    /// curve does. The helper drives it; there is no fixed floor to apply.
+    case curve
     /// Held at full speed.
     case max
 
     public var title: String {
         switch self {
         case .auto: return "Auto"
+        case .curve: return "Curve"
         case .max: return "Max"
         }
     }
@@ -17,6 +21,9 @@ public enum FanMode: String, Sendable, CaseIterable {
     public var detail: String {
         switch self {
         case .auto: return "The Mac decides, as it normally would."
+        case .curve:
+            return String(format: "Speeds up from %.0f °C, full speed by %.0f °C.",
+                          FanHelperProtocol.curveStart, FanHelperProtocol.curveFull)
         case .max: return "Fan held at full speed. Loud, but cool."
         }
     }
@@ -126,8 +133,13 @@ public final class SMCFanController {
     /// the fan at its *maximum*, a low target is never written, and `auto`
     /// releases control wholesale. The mode that could overheat this Mac is
     /// unreachable by construction.
+    ///
+    /// `.curve` is refused: it has no fixed floor. The helper drives it tick by
+    /// tick through `setFloor`.
     @discardableResult
     public func setMode(_ mode: FanMode) throws -> Bool {
+        guard mode != .curve else { return false }
+
         // Minimum first, deliberately.
         //
         // The override path (FS! plus target) is what most third-party fan
@@ -169,15 +181,31 @@ public final class SMCFanController {
             try? smc.writeValue(overrideKey, value: Double(current & ~bit))
             // Clearing the bit hands the fan back to the SMC's own curve.
             return (UInt16(smc.value("FS! ") ?? 0) & bit) == 0
+        case .curve:
+            // Never. Override holds the fan *at* its target, and a curve's
+            // targets are mostly low ones.
+            return false
         }
     }
 
     /// Raising the minimum. Ignored on this Mac, honoured on some others.
     private func tryMinimum(_ mode: FanMode) -> Bool {
+        switch mode {
+        case .auto: return setFloor(stockMinimum)
+        case .max: return setFloor(maximum)
+        case .curve: return false
+        }
+    }
+
+    /// Sets the floor to a specific speed, clamped to the fan's own range.
+    /// Requires root. Only `F0Mn` is written, so the Mac can still run the fan
+    /// faster than this whenever it wants to.
+    @discardableResult
+    public func setFloor(_ rpm: Double) -> Bool {
         guard let key = SMCKey("F\(index)Mn") else { return false }
         // A minimum equal to the maximum appears to be rejected, so back off
         // slightly — the fan still runs effectively flat out.
-        let wanted = mode == .max ? maximum - 100 : stockMinimum
+        let wanted = min(max(rpm, stockMinimum), maximum - 100)
         try? smc.writeValue(key, value: wanted)
         guard let readBack = currentFloor() else { return false }
         return abs(readBack - wanted) < 150
@@ -217,7 +245,13 @@ public enum FanHelperProtocol {
     /// app depends on.
     ///
     /// 2 — MODE auto|max, VERSION command, survives a client hang-up mid-reply.
-    public static let version = 2
+    /// 3 — MODE curve, remembered across restarts.
+    public static let version = 3
+
+    /// The curve's two ends, in °C of CPU die temperature. Below the first the
+    /// fan sits at its factory floor; from the second it runs flat out.
+    public static let curveStart = 55.0
+    public static let curveFull = 80.0
 
     public static let socketPath = "/var/run/com.kirtan.friday.fan.sock"
 }
