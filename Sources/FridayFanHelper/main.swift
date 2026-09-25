@@ -319,11 +319,13 @@ func handle(_ line: String) -> String {
         } else {
             floor = status.currentFloor
         }
+        // Outside curve mode nothing updates the smoothed value, so it goes stale.
+        let temperature = (activeMode == .curve ? smoothedTemperature : nil)
+            ?? sensors.cpuTemperature() ?? 0
         return String(
             format: "OK actual=%.0f floor=%.0f stock=%.0f max=%.0f temp=%.1f mode=%@",
             status.actualRPM, floor, status.stockMinimum,
-            status.maximum, smoothedTemperature ?? sensors.cpuTemperature() ?? 0,
-            mode.rawValue
+            status.maximum, temperature, mode.rawValue
         )
 
     case "MODE":
